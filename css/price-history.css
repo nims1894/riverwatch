@@ -2,8 +2,7 @@
 #trimDeckList .rw-history-expand{position:absolute;top:5%;right:6%;z-index:4;display:grid;place-items:center;width:36px;height:36px;min-width:0;min-height:0;margin:0;padding:0;border:1px solid #4c748a;border-radius:7px;background:#132c40;color:#a6e8f4;font-size:21px;line-height:1;box-shadow:none}
 #trimDeckList .rw-history-expand[hidden]{display:none!important}
 #trimDeckList .rw-asset.rw-history-flipped::before,#trimDeckList .rw-asset.rw-history-flipped::after{animation:none;opacity:0}
-#trimDeckList .rw-asset.rw-history-turn{animation:rwHistoryTurn .3s ease-out}
-@keyframes rwHistoryTurn{0%{transform:perspective(750px) rotateY(-85deg)}100%{transform:perspective(750px) rotateY(0)}}
+#trimDeckList .rw-asset-slot.rw-history-turning{will-change:transform;transform-origin:center center;pointer-events:none;backface-visibility:hidden}
 .rw-history-dialog{box-sizing:border-box;position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,600px);max-width:100%;max-height:78dvh;overflow:auto;padding:18px 18px calc(20px + env(safe-area-inset-bottom));border:1px solid #496b80;border-radius:18px 18px 0 0;background:#0c1c2c;color:#e5f5ff;box-shadow:0 -12px 50px #0009;z-index:99999;font:14px system-ui,sans-serif}
 .rw-history-dialog::backdrop{background:#030b15b8}
 .rw-history-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -20,4 +19,19 @@
 .rw-history-details{display:flex;flex-wrap:wrap;gap:6px 15px;color:#c4dfeb;font-size:13px}
 .rw-history-details p{width:100%;margin:2px 0}
 body[data-rw-locked] .rw-history-dialog{display:none!important}
-@media(prefers-reduced-motion:reduce){#trimDeckList .rw-asset.rw-history-turn{animation:none}}
+
+
+/* Expanded back face: same framing, colors and ink as the deck card. */
+.rw-history-dialog{background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--rw-history-accent,#71d8ed) 16%,transparent),transparent 47%),linear-gradient(150deg,#122437,#07101e 50%,#0c1c2c);border:1px solid var(--rw-history-accent,#71d8ed);box-shadow:0 -12px 50px #0009,inset 0 0 0 6px #07101e66;border-radius:15px 15px 0 0;padding:20px 19px calc(18px + env(safe-area-inset-bottom));max-height:78dvh}
+.rw-history-dialog[open]{animation:rwHistorySheetIn .32s cubic-bezier(.2,.75,.25,1) both}
+.rw-history-dialog[open]::backdrop{animation:rwHistoryBackdrop .28s ease-out both}
+@keyframes rwHistorySheetIn{from{transform:translateY(105%)}to{transform:translateY(0)}}
+@keyframes rwHistoryBackdrop{from{opacity:0}to{opacity:1}}
+.rw-history-head{border-bottom:1px solid color-mix(in srgb,var(--rw-history-accent,#71d8ed) 35%,transparent);padding-bottom:8px}
+.rw-history-note{color:#9cb1c6}
+.rw-history-periods{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.rw-history-periods button{border:1px solid color-mix(in srgb,var(--rw-history-accent,#71d8ed) 30%,#233e52);background:#102337}
+.rw-history-periods button[aria-pressed=true]{border-color:var(--rw-history-accent,#71d8ed);color:var(--rw-history-accent,#71d8ed);background:color-mix(in srgb,var(--rw-history-accent,#71d8ed) 15%,#102337)}
+.rw-history-periods button:disabled{opacity:.4;cursor:default}
+.rw-history-value{color:var(--rw-history-accent,#71d8ed)}
+.rw-history-dialog input[type=range]{accent-color:var(--rw-history-accent,#71d8ed)}

@@ -3449,7 +3449,7 @@
             ringNav = root.querySelector(".rw-ring-nav"),
             ringButtons = [...ringNav.querySelectorAll("[data-ring-dir]")];
         let list,
-            sel = -1, flipped = -1,
+            sel = -1, flipped = -1, flipBusy = false, flipRevision = 0,
             stopRing, ringProgress=1, ringPhase=0,
             layoutAmount=0, layoutTarget=0, barProgress=1, lastOverviewFrame=null;
         // Match the clockwise order of actual, visible pie sectors.
@@ -3478,6 +3478,7 @@
             });
         }
         ringButtons.forEach(button=>button.onclick=()=>{
+            if(flipBusy)return;
             const next=adjacentRingAsset(list,sel,Number(button.dataset.ringDir));
             if(next>=0)select(next);
         });
@@ -3492,15 +3493,49 @@
             if(back && window.RWPriceHistory) window.RWPriceHistory.drawBack(btn.firstChild,list[i]);
             else drawCard(btn.firstChild,list[i],i,sel===i);
         }
-        function flipCard(i) {
-            const was=flipped;
-            if(was===i){flipped=-1;select(-1);}
-            else{flipped=i;select(i);}
-            if(was>=0)renderDeckCard(was);
-            renderDeckCard(i);
-            const btn=grid.children[i]?.querySelector(".rw-asset");
-            if(btn){btn.classList.remove("rw-history-turn");void btn.offsetWidth;btn.classList.add("rw-history-turn");}
-            if(flipped===i)window.RWPriceHistory?.load(list[i]).then(()=>{if(root.contains(grid)&&flipped===i)renderDeckCard(i);});
+        // Rotate the existing card edge-on, swap its canvas, then rotate the
+        // opposite face into view. The wrapper transform leaves card sizing intact.
+        async function flipCard(i) {
+            if(flipBusy||!list[i])return;
+            flipBusy=true;
+            const revision=++flipRevision, was=flipped, next=was===i?-1:i;
+            const turns=[...new Set([was,i].filter(j=>j>=0))].map(j=>({
+                slot:grid.children[j], direction:j===was?-1:1
+            })).filter(t=>t.slot);
+            const requested=next>=0?window.RWPriceHistory?.load(list[next]):null;
+            const angle=(v)=>"perspective(850px) rotateY("+v+"deg)";
+            const half=(entry,from,to,easing)=>{
+                const slot=entry.slot;
+                const begin=angle(from),end=angle(to);
+                slot.style.transform=begin;
+                if(typeof slot.animate==="function"){
+                    try{
+                        const anim=slot.animate([{transform:begin},{transform:end}],{duration:250,easing,fill:"forwards"});
+                        return anim.finished.catch(()=>{}).then(()=>{slot.style.transform=end;anim.cancel();});
+                    }catch{}
+                }
+                // CSS transition fallback for older mobile web views.
+                return new Promise(resolve=>{
+                    slot.style.transition="none";void slot.offsetWidth;
+                    slot.style.transition="transform 250ms "+easing;slot.style.transform=end;
+                    setTimeout(()=>{slot.style.transition="";resolve();},275);
+                });
+            };
+            turns.forEach(t=>t.slot.classList.add("rw-history-turning"));
+            try{
+                await Promise.all(turns.map(t=>half(t,0,t.direction*90,"ease-in")));
+                if(revision!==flipRevision||!root.contains(grid))return;
+                flipped=next;
+                select(next);
+                if(was>=0)renderDeckCard(was);
+                renderDeckCard(i);
+                await Promise.all(turns.map(t=>half(t,-t.direction*90,0,"ease-out")));
+            }finally{
+                turns.forEach(t=>{t.slot.style.transform="";t.slot.style.transition="";t.slot.classList.remove("rw-history-turning");});
+                if(revision===flipRevision)flipBusy=false;
+            }
+            if(revision!==flipRevision||!root.contains(grid))return;
+            if(requested)requested.then(()=>{if(root.contains(grid)&&flipped===next)renderDeckCard(next);});
         }
         function select(j) {
             if(flipped>=0 && flipped!==j){const old=flipped;flipped=-1;renderDeckCard(old);}
@@ -3540,6 +3575,7 @@
             }
         }
         function switchMode(next) {
+            flipRevision++;flipBusy=false;
             observer.disconnect();
             list = next === "stocks" ? assets : groups;
             stopRing?.();
@@ -3550,6 +3586,7 @@
             tabs[0].setAttribute("aria-pressed", String(list === groups));
             tabs[1].setAttribute("aria-pressed", String(list === assets));
             list.forEach((row, i) => {
+                row.historyAccent=colors[i % colors.length];
                 const slot = document.createElement("div"),
                     btn = document.createElement("button"),
                     expand = document.createElement("button"),
@@ -3600,6 +3637,7 @@
         tabs.forEach(
             (btn, i) =>
                 (btn.onclick = () => {
+                    if(flipBusy)return;
                     if (i === 2) {
                         select(-1);
                         return;
@@ -3612,6 +3650,7 @@
                 }),
         );
         cv.onclick = (e) => {
+            if(flipBusy)return;
             const r = cv.getBoundingClientRect(),
                 x = ((e.clientX - r.left) * 400) / r.width - (200-89*layoutAmount),
                 y = ((e.clientY - r.top) * 385) / r.height - (176-12*layoutAmount),
@@ -3628,6 +3667,7 @@
         document.addEventListener("visibilitychange", visibility);
         root.rwRepaint = () => { Array.from(grid.children).forEach((slot, i) => renderDeckCard(i)); updateRingNav(); paint(cv, list, sel, ringProgress, ringPhase, layoutAmount, barProgress); };
         root.disposeDeck = () => {
+            flipRevision++;flipBusy=false;
             window.RWPriceHistory?.close();
             stopRing?.();
             observer.disconnect();
