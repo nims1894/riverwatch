@@ -8,7 +8,6 @@
   if (widgetEntry) {
     launchUrl.searchParams.delete('entry');
     try { history.replaceState(history.state, '', launchUrl.href); } catch {}
-    document.body.dataset.rwWidgetEntry = 'true';
   }
   let wanted = null, eligible = false, current = null, work = null;
   try {
@@ -18,26 +17,36 @@
     else localStorage.removeItem(key);
   } catch {}
   const appMode = window.matchMedia('(display-mode: standalone)').matches ||
-    window.matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
-  // One guard entry protects the initial installed-app screen, without
-  // intercepting exits from ordinary browser tabs.
-  function ensureAppFirstScreen() {
+    window.matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true ||
+    navigator.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  // Protect both installed mobile app and mobile widget browser launches.
+  // On a real user tap, establish the floor and active entry with user activation.
+  function ensureAppFirstScreen(gesture=false) {
     if (!appMode) return;
     try {
       const state = history.state || {};
       const guard = state.rwFirstScreen;
-      if (guard?.scope === key && guard.kind === 'active') return;
-      if (!(guard?.scope === key && guard.kind === 'floor')) {
-        history.replaceState({...state,rwFirstScreen:{scope:key,kind:'floor'}}, '');
+      const same = guard?.scope === key;
+      const mark = (kind,armed) => ({scope:key,kind,armed});
+      if (gesture && !(same && guard.armed)) {
+        history.pushState({...state,rwFirstScreen:mark('floor',true)}, '');
+        history.pushState({...state,rwFirstScreen:mark('active',true)}, '');
+        return;
       }
-      const next = {...state,rwFirstScreen:{scope:key,kind:'active'}};
+      if (same && guard.kind === 'active') return;
+      const armed = same && guard.armed === true;
+      if (!(same && guard.kind === 'floor')) {
+        history.replaceState({...state,rwFirstScreen:mark('floor',armed)}, '');
+      }
+      const next = {...state,rwFirstScreen:mark('active',armed)};
       if (eligible && pages.includes(current)) next.rwNav = {scope:key,page:current};
       history.pushState(next, '');
     } catch {}
   }
   ensureAppFirstScreen();
-  // A genuine tap helps browser implementations that restrict synthetic history.
-  document.addEventListener('pointerdown', ensureAppFirstScreen, {passive:true});
+  document.addEventListener('click', event => {
+    if (event.isTrusted) ensureAppFirstScreen(true);
+  }, {capture:true,passive:true});
   const historyPage = state => state?.rwNav?.scope === key && pages.includes(state.rwNav.page) ? state.rwNav.page : null;
   const writeHistory = (page, push=false) => {
     if (!pages.includes(page)) return;
@@ -52,8 +61,6 @@
   if (wanted) document.body.dataset.rwResuming = 'true';
   const endResume = () => {
     delete document.body.dataset.rwResuming;
-    delete document.body.dataset.rwWidgetEntry;
-    delete document.documentElement.dataset.rwWidgetLaunch;
   };
   const clear = () => {
     eligible = false; wanted = null; current = null; endResume();
@@ -85,13 +92,14 @@
     originalShowPage(pageId);
     current = pageId; save();
   };
-  showDashboard = async function(pageId = 'dashboardPage') {
+  showDashboard = async function(pageId = wanted || 'dashboardPage') {
     if (!riverwatchBootReady || !window.RWSecure?.isActive()) return;
     await originalShowDashboard();
     eligible = true;
     if (pages.includes(pageId) && pageId !== 'dashboardPage') showAppPage(pageId);
     else {current = 'dashboardPage';save();}
     writeHistory(current);
+    wanted = null;
     endResume();
   };
   showIntro = function() {clear();originalShowIntro();};
@@ -99,12 +107,8 @@
     await window.RWSecure.ready;
     if (!window.RWSecure.isActive()) {endResume();return;}
     try {
-      if (widgetEntry) document.body.dataset.rwWidgetEntry = 'true';
       await originalBoot();
-      if (riverwatchBootReady && window.RWSecure.isActive()) {
-        if (widgetEntry) await showDashboard('dashboardPage');
-        else if (wanted) await showDashboard(wanted);
-      }
+      // Explicit ENTER BRIDGE is required for both launch paths.
     } finally { endResume(); }
   };
   async function sync(force = false) {
@@ -147,7 +151,7 @@
     if (!page || !eligible || !riverwatchBootReady || !window.RWSecure?.isActive()) return;
     if (page !== current) showAppPage(page);
     scheduleSync();
-    // Normal back/forward does not push entries; the installed-app floor is handled above.
+    // Normal back/forward does not push entries; the mobile-app floor is handled above.
   });
   refreshDashboard = async function() {
     const button = document.getElementById('refreshDashboardBtn');
