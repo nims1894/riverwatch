@@ -17,6 +17,27 @@
     if (saved && pages.includes(saved.page) && age >= 0 && age <= maxAge) wanted = saved.page;
     else localStorage.removeItem(key);
   } catch {}
+  const appMode = window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+  // One guard entry protects the initial installed-app screen, without
+  // intercepting exits from ordinary browser tabs.
+  function ensureAppFirstScreen() {
+    if (!appMode) return;
+    try {
+      const state = history.state || {};
+      const guard = state.rwFirstScreen;
+      if (guard?.scope === key && guard.kind === 'active') return;
+      if (!(guard?.scope === key && guard.kind === 'floor')) {
+        history.replaceState({...state,rwFirstScreen:{scope:key,kind:'floor'}}, '');
+      }
+      const next = {...state,rwFirstScreen:{scope:key,kind:'active'}};
+      if (eligible && pages.includes(current)) next.rwNav = {scope:key,page:current};
+      history.pushState(next, '');
+    } catch {}
+  }
+  ensureAppFirstScreen();
+  // A genuine tap helps browser implementations that restrict synthetic history.
+  document.addEventListener('pointerdown', ensureAppFirstScreen, {passive:true});
   const historyPage = state => state?.rwNav?.scope === key && pages.includes(state.rwNav.page) ? state.rwNav.page : null;
   const writeHistory = (page, push=false) => {
     if (!pages.includes(page)) return;
@@ -117,11 +138,16 @@
     scheduleSync();
   };
   window.addEventListener('popstate', event => {
+    if (appMode && event.state?.rwFirstScreen?.scope === key &&
+        event.state.rwFirstScreen.kind === 'floor') {
+      ensureAppFirstScreen();
+      return;
+    }
     const page = historyPage(event.state);
     if (!page || !eligible || !riverwatchBootReady || !window.RWSecure?.isActive()) return;
     if (page !== current) showAppPage(page);
     scheduleSync();
-    // Never push an entry on back/forward: the initial entry exits normally.
+    // Normal back/forward does not push entries; the installed-app floor is handled above.
   });
   refreshDashboard = async function() {
     const button = document.getElementById('refreshDashboardBtn');
