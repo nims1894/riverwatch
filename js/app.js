@@ -5401,7 +5401,7 @@ function rwHudTrendFlow(w,h,trend,travel){
 // Decorative relative traffic only; no AIS, actual vessels or market-data meaning.
 function rwCreateHudRadarTraffic() {
     const tau=Math.PI*2, edge=.94;
-    let tracks=[], nextId=0, lastTime=null, locked=null;
+    let tracks=[], nextId=0, lastTime=null;
     function spawn(drift, initial=false) {
         const heading=Math.random()*tau, vx=Math.cos(heading), vy=Math.sin(heading);
         // Straight chords: some cross the inner ring, others pass farther away.
@@ -5416,28 +5416,15 @@ function rwCreateHudRadarTraffic() {
         const initial=lastTime===null;
         lastTime=time;
         tracks=tracks.filter(p=>{p.distance+=p.speed*dt;return p.distance<p.half;});
-        // Keep the current tracked target when a weather transition reduces density.
-        while(tracks.length>count) {
-            let i=tracks.length-1;
-            while(i>0&&tracks[i].id===locked)i--;
-            tracks.splice(i,1);
-        }
+        if(tracks.length>count)tracks.length=count;
         while(tracks.length<count)tracks.push(spawn(drift,initial));
-        const points=tracks.map(p=>{
+        return tracks.map(p=>{
             const x=p.vx*p.distance-p.vy*p.offset,y=p.vy*p.distance+p.vx*p.offset;
             const angle=Math.atan2(y,x),radius=Math.hypot(x,y);
             const age=((scan-angle)%tau+tau)%tau;
             const fade=Math.max(0,Math.min(1,(edge-radius)/.08));
             return {...p,x,y,angle,radius,fade,glow:Math.exp(-age*1.85)};
         });
-        // Acquire only one approaching inner-range target; hysteresis prevents flickering.
-        if(!points.some(p=>p.id===locked&&p.radius<.62))locked=null;
-        if(locked===null) {
-            const nearest=points.filter(p=>p.radius<=.49&&p.distance<0)
-                .sort((a,b)=>a.radius-b.radius)[0];
-            if(nearest)locked=nearest.id;
-        }
-        return points.map(p=>({...p,tracked:p.id===locked,code:"T-"+String((p.id-1)%999+1).padStart(3,"0")}));
     };
 }
 // Visual heading oscillation, not a change to the actual heading or financial data.
@@ -5638,25 +5625,6 @@ function initRiverWatchHud() {
             c.beginPath();c.arc(x,y,dot,0,Math.PI*2);c.fill();c.restore();
         }
         c.restore();
-        const tracked=traffic.find(p=>p.tracked);
-        if(tracked){
-            // One quiet ARPA-style identifier, positioned inside the radar and away from own ship.
-            const x=X+tracked.x*R,y=Y+tracked.y*R,mark=Math.max(2.3,3.5*q);
-            const font=Math.max(8,10*q),pad=mark+2;
-            c.save();c.font="600 "+font+"px monospace";c.textBaseline="middle";
-            const tw=c.measureText(tracked.code).width;
-            const left=x-tw/2,ty=y<Y?y-pad-font*.6:y+pad+font*.6;
-            // Clamp text to the circular dial interior without reducing the font.
-            const textY=Math.max(Y-R*.68,Math.min(Y+R*.68,ty));
-            const bound=Math.sqrt(Math.max(0,(R*.89)**2-(textY-Y)**2));
-            const textX=Math.max(X-bound,Math.min(X+bound-tw,left));
-            c.globalAlpha=.92;c.strokeStyle=co;c.lineWidth=.9;
-            c.strokeRect(x-mark,y-mark,mark*2,mark*2);
-            line(x+tracked.vx*mark,y+tracked.vy*mark,
-                x+tracked.vx*(mark+5*q),y+tracked.vy*(mark+5*q),co,.8);
-            c.fillStyle="#081725dc";c.fillRect(textX-1,textY-font*.62,tw+2,font*1.24);
-            c.fillStyle="#c9edf5";c.textAlign="left";c.fillText(tracked.code,textX,textY);c.restore();
-        }
         const pulse=(t*(.43+s.speed*.18))%1;
         c.save();c.globalAlpha=.62*(1-pulse);circle(X,Y,R*(.23+pulse*.51),"#62dfff",.75);c.restore();
         const sway=rwHudHeadingSway(state,t);
