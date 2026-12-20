@@ -44,6 +44,7 @@ body[data-rw-locked] #dashboard,body[data-rw-locked] #rwAuthBar,body[data-rw-loc
 body[data-rw-resuming] #bootMonitor{display:none!important}
 body[data-rw-resuming] #enterBridgeBtn:disabled{opacity:.75}
 </style>
+<style id="rw-no-pull-refresh">html,body{overscroll-behavior-y:none}</style>
 </head>
 <body data-rw-locked="true" data-rw-auth-stage="checking">
 <div id="rwLogin" data-rw-no-translate hidden><form id="rwLoginForm"><img src="icons/koru-mark.svg" width="54" height="54" alt=""><h1>RiverWatch</h1><p class="rw-auth-sub">RV KORU · SECURE ACCESS</p><label for="rwEmail">Email</label><input type="email" id="rwEmail" required autocomplete="username"><label for="rwPassword">Password</label><input type="password" id="rwPassword" required autocomplete="current-password"><label class="rw-remember"><input id="rwRemember" type="checkbox" checked> 이 기기에서 로그인 유지</label><button id="rwSignIn" type="submit" disabled>ENTER BRIDGE</button><button id="rwRetry" type="button" hidden>다시 시도</button><p id="rwAuthMessage" aria-live="polite">인증 시스템 초기화 중…</p></form></div>
