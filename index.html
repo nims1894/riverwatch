@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>if(new URLSearchParams(location.search).get("entry")==="widget")document.documentElement.dataset.rwWidgetLaunch="true";</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#08111f">
@@ -41,14 +42,15 @@ body[data-rw-locked] #dashboard,body[data-rw-locked] #rwAuthBar,body[data-rw-loc
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <style>
-body[data-rw-resuming] #bootMonitor{display:none!important}
+body[data-rw-resuming] #bootMonitor,body[data-rw-resuming] #bootMonitor *{animation:none!important;transition:none!important}
+body[data-rw-resuming] #bootMonitor *::before,body[data-rw-resuming] #bootMonitor *::after{animation:none!important;transition:none!important}
 body[data-rw-resuming] #enterBridgeBtn:disabled{opacity:.75}
 </style>
 <style id="rw-no-pull-refresh">html,body{overscroll-behavior-y:none}</style>
 <style id="rw-widget-entry-style">
 #rwWidgetConnecting{display:none}
-body[data-rw-widget-entry] #intro{display:none!important}
-body[data-rw-widget-entry] #rwWidgetConnecting{display:grid;place-content:center;min-height:100dvh;color:#8fcedb;background:#08111f;font:600 13px system-ui,sans-serif;letter-spacing:.07em;text-align:center}
+html[data-rw-widget-launch] #intro,body[data-rw-widget-entry] #intro{display:none!important}
+html[data-rw-widget-launch] #rwWidgetConnecting,body[data-rw-widget-entry] #rwWidgetConnecting{display:grid;place-content:center;min-height:100dvh;color:#8fcedb;background:#08111f;font:600 13px system-ui,sans-serif;letter-spacing:.07em;text-align:center}
 </style>
 </head>
 <body data-rw-locked="true" data-rw-auth-stage="checking">
@@ -303,7 +305,7 @@ body[data-rw-widget-entry] #rwWidgetConnecting{display:grid;place-content:center
 <script src="js/marketEngine.js?v=secure-20261220-1"></script>
 <script src="js/mobile-header-config.js"></script>
 <script src="js/app.js?v=secure-20261220-1"></script>
-<script src="js/navigation-resume.js?v=3"></script>
+<script src="js/navigation-resume.js?v=4"></script>
 <script>if(typeof recordCaptainOrderTransition==='function'){recordCaptainOrderTransition=function(){riverwatch.calc.captainOrderHistoryState="READ_ONLY"};}</script>
 <script>window.addEventListener("DOMContentLoaded",()=>{document.querySelectorAll("a.rw-version-link").forEach(a=>{a.href="./legacy/v1.2/index.html";});});</script>
 <script>if("serviceWorker" in navigator){window.addEventListener("load",()=>{navigator.serviceWorker.register("./service-worker.js",{updateViaCache:"none"}).catch(()=>{});});}</script>

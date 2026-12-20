@@ -32,6 +32,7 @@
   const endResume = () => {
     delete document.body.dataset.rwResuming;
     delete document.body.dataset.rwWidgetEntry;
+    delete document.documentElement.dataset.rwWidgetLaunch;
   };
   const clear = () => {
     eligible = false; wanted = null; current = null; endResume();
@@ -42,6 +43,18 @@
     try { localStorage.setItem(key, JSON.stringify({page:current,at:Date.now()})); } catch {}
   };
   window.RWResume = {clear};
+  const originalBootState = setBootState;
+  // Keep the original checklist visible on a recent reentry, without replaying
+  // its intermediate stages. Completion is shown only after a successful check.
+  setBootState = function(state, text) {
+    if (document.body.dataset.rwResuming === 'true' && state === 'syncing') {
+      originalBootState('syncing', 'INITIALIZING');
+      const monitor = document.getElementById('bootMonitor');
+      if (monitor) monitor.dataset.state = 'resuming';
+      return;
+    }
+    originalBootState(state, text);
+  };
   const originalBoot = bootRiverWatch;
   const originalShowDashboard = showDashboard;
   const originalShowPage = showAppPage;
