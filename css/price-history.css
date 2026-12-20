@@ -1,8 +1,8 @@
 #trimDeckList .rw-asset-slot{position:relative;min-width:0}
 #trimDeckList .rw-history-expand{position:absolute;top:5%;right:6%;z-index:4;display:grid;place-items:center;width:36px;height:36px;min-width:0;min-height:0;margin:0;padding:0;border:1px solid #4c748a;border-radius:7px;background:#132c40;color:#a6e8f4;font-size:21px;line-height:1;box-shadow:none}
 #trimDeckList .rw-history-expand[hidden]{display:none!important}
-/* Foil is reserved for the currently flipped card. A single sweep, then a faint static sheen. */
-#trimDeckList .rw-asset::after{animation:none;opacity:0}
+/* Keep the original staggered front foil when the entire deck faces front. */
+#trimDeckList .rw-grid.rw-has-back .rw-asset:not(.rw-history-flipped)::before,#trimDeckList .rw-grid.rw-has-back .rw-asset:not(.rw-history-flipped)::after{animation:none;opacity:0}
 #trimDeckList .rw-asset.rw-history-flipped::before{animation:none;opacity:0}
 #trimDeckList .rw-asset.rw-history-flipped::after{background:linear-gradient(112deg,transparent 22%,#73d7ff18 35%,#b7a4ff40 43%,#e1faff6b 50%,#a8ffd540 57%,#75d1f91c 65%,transparent 78%);mix-blend-mode:screen;opacity:.09;animation:rwHistoryHolo 1s ease-out .25s 1 both}
 @keyframes rwHistoryHolo{0%{transform:translateX(-105%);opacity:0}22%{opacity:.33}65%{opacity:.32}98%{transform:translateX(105%);opacity:0}100%{transform:none;opacity:.09}}

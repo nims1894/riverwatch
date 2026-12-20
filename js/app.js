@@ -3486,6 +3486,7 @@
             const slot=grid.children[i], btn=slot?.querySelector(".rw-asset"), expand=slot?.querySelector(".rw-history-expand");
             if(!btn || !list[i])return;
             const back=flipped===i;
+            grid.classList.toggle("rw-has-back",flipped>=0);
             btn.classList.toggle("rw-history-flipped",back);
             btn.setAttribute("aria-pressed",String(sel===i));
             btn.setAttribute("aria-expanded",String(back));
@@ -3581,6 +3582,7 @@
             stopRing?.();
             layoutAmount=0;layoutTarget=0;barProgress=1;lastOverviewFrame=null;
             flipped=-1;
+            grid.classList.remove("rw-has-back");
             window.RWPriceHistory?.close();
             grid.replaceChildren();
             tabs[0].setAttribute("aria-pressed", String(list === groups));
