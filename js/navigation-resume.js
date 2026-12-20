@@ -10,6 +10,17 @@
     if (saved && pages.includes(saved.page) && age >= 0 && age <= maxAge) wanted = saved.page;
     else localStorage.removeItem(key);
   } catch {}
+  const historyPage = state => state?.rwNav?.scope === key && pages.includes(state.rwNav.page) ? state.rwNav.page : null;
+  const writeHistory = (page, push=false) => {
+    if (!pages.includes(page)) return;
+    try {
+      const state = { ...(history.state || {}), rwNav:{scope:key,page} };
+      if (push) history.pushState(state, '');
+      else history.replaceState(state, '');
+    } catch {}
+  };
+  // If a browser restores a particular history entry, respect that entry.
+  if (wanted) wanted = historyPage(history.state) || wanted;
   if (wanted) document.body.dataset.rwResuming = 'true';
   const endResume = () => { delete document.body.dataset.rwResuming; };
   const clear = () => {
@@ -36,6 +47,7 @@
     eligible = true;
     if (pages.includes(pageId) && pageId !== 'dashboardPage') showAppPage(pageId);
     else {current = 'dashboardPage';save();}
+    writeHistory(current);
     endResume();
   };
   showIntro = function() {clear();originalShowIntro();};
@@ -66,12 +78,24 @@
     })().catch(() => false).finally(() => {work = null;});
     return work;
   }
-  navigateAppPage = function(pageId) {
-    if (!riverwatchBootReady || !window.RWSecure?.isActive() || !pages.includes(pageId)) return;
-    if (current !== pageId) showAppPage(pageId);
-    // Let the new page paint before requesting any network data.
+  function scheduleSync() {
     requestAnimationFrame(() => setTimeout(() => {void sync(false);}, 0));
+  }
+  navigateAppPage = function(pageId) {
+    if (!riverwatchBootReady || !eligible || !window.RWSecure?.isActive() || !pages.includes(pageId)) return;
+    if (current !== pageId) {
+      showAppPage(pageId);
+      writeHistory(pageId, true);
+    }
+    scheduleSync();
   };
+  window.addEventListener('popstate', event => {
+    const page = historyPage(event.state);
+    if (!page || !eligible || !riverwatchBootReady || !window.RWSecure?.isActive()) return;
+    if (page !== current) showAppPage(page);
+    scheduleSync();
+    // Never push an entry on back/forward: the initial entry exits normally.
+  });
   refreshDashboard = async function() {
     const button = document.getElementById('refreshDashboardBtn');
     if (button) {button.disabled = true;button.classList.add('refreshing');}
