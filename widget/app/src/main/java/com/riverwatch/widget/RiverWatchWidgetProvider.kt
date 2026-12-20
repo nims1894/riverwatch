@@ -18,7 +18,6 @@ import android.graphics.Typeface
 import android.os.Build
 import android.app.KeyguardManager
 import android.os.PowerManager
-import android.net.Uri
 import android.util.Log
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -255,7 +254,7 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         // already alive Android brings that task back to the foreground, preserving
         // the current page. Only when no dedicated installed web app can be found do
         // we fall back to opening the root URL in the browser.
-        val openRiverWatchIntent = if (authenticated) buildOpenRiverWatchIntent(context) else Intent(context, WidgetLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val openRiverWatchIntent = if (authenticated) Intent(context, WidgetOpenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else Intent(context, WidgetLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val openRiverWatchPendingIntent = PendingIntent.getActivity(
             context,
             REQUEST_OPEN_RIVERWATCH,
@@ -546,46 +545,6 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         return bitmap
     }
 
-    private fun buildOpenRiverWatchIntent(context: Context): Intent {
-        val pm = context.packageManager
-        val root = Intent(Intent.ACTION_VIEW, Uri.parse(RIVERWATCH_ROOT_URL))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
-        fun isNamedRiverWatch(info: android.content.pm.ResolveInfo): Boolean =
-            info.activityInfo.packageName != context.packageName &&
-                runCatching { pm.getApplicationLabel(info.activityInfo.applicationInfo).toString().trim()
-                    .equals("RiverWatch", ignoreCase = true) }.getOrDefault(false)
-
-        // Prefer a dedicated installed app which handles our exact canonical URL.
-        // Ignore generic browsers and our separate widget app.
-        val urlMatches = runCatching {
-            pm.queryIntentActivities(root, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
-                .filter(::isNamedRiverWatch)
-                .map { it.activityInfo.packageName }.distinct()
-        }.getOrDefault(emptyList())
-        val launcherMatches = if (urlMatches.isEmpty()) runCatching {
-            // Chrome WebAPK may not expose a browsable filter for the root URL on
-            // every device. Accept a unique Chromium WebAPK with the exact label.
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-                .filter(::isNamedRiverWatch)
-                .map { it.activityInfo.packageName }
-                .filter { it.startsWith("org.chromium.webapk.") }
-                .distinct()
-        }.getOrDefault(emptyList()) else emptyList()
-        val candidate = (if (urlMatches.isNotEmpty()) urlMatches else launcherMatches).singleOrNull()
-        val launch = candidate?.let { runCatching { pm.getLaunchIntentForPackage(it) }.getOrNull() }
-        if (launch != null) {
-            // Use the real launcher activity and do not clear, duplicate, or restart
-            // an existing task. This is the same entry point as the app icon.
-            Log.i(DIAG_TAG, "RW_OPEN installed RiverWatch")
-            return launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        Log.i(DIAG_TAG, "RW_OPEN browser fallback")
-        return Intent(Intent.ACTION_VIEW, Uri.parse(RIVERWATCH_URL)).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-    }
-
     private fun readDailyTrendPct(json: JSONObject): Double? {
         fun parseValue(key: String): Double? {
             if (!json.has(key) || json.isNull(key)) return null
@@ -829,8 +788,6 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         private const val REQUEST_OPEN_RIVERWATCH = 2180
         private const val BOOTSTRAP_INTERVAL_MS = 1L * 60L * 1000L
         private const val REFRESH_INTERVAL_MS = 10L * 60L * 1000L
-        private const val RIVERWATCH_ROOT_URL = "https://nims1894.github.io/riverwatch/"
-        private const val RIVERWATCH_URL = "https://nims1894.github.io/riverwatch/legacy/secure-preview.html"
 
         private val EXECUTOR = Executors.newSingleThreadExecutor()
 
