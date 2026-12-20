@@ -103,6 +103,15 @@
     const change=(values.at(-1)/values[0]-1)*100;
     return {group,dates,values,components,change};
   }
+  function extrema(series) {
+    if(!series?.values?.length)return null;
+    let highIndex=0,lowIndex=0;
+    for(let i=1;i<series.values.length;i++){
+      if(series.values[i]>series.values[highIndex])highIndex=i;
+      if(series.values[i]<series.values[lowIndex])lowIndex=i;
+    }
+    return {highIndex,lowIndex,high:series.values[highIndex],low:series.values[lowIndex],highDate:series.dates[highIndex],lowDate:series.dates[lowIndex]};
+  }
   async function load(row,onCache) {
     const tickers=getTickers(row), rev=generation;
     if(!tickers.length || !window.RWSecure?.isActive())return;
@@ -209,10 +218,18 @@
     const note=document.createElement("p");note.className="rw-history-note";
     const tabs=document.createElement("div");tabs.className="rw-history-periods";
     const result=document.createElement("div");result.className="rw-history-value";
+    const extremes=document.createElement("div");extremes.className="rw-history-extremes";extremes.setAttribute("aria-label",tr("Period high and low closing values","기간 최고 및 최저 종가"));
+    const makeExtreme=(kind,label)=>{
+      const button=document.createElement("button");button.type="button";button.className="rw-history-extreme "+kind;
+      const heading=document.createElement("span");heading.className="rw-history-extreme-label";heading.textContent=label;
+      const value=document.createElement("strong");const date=document.createElement("small");
+      button.append(heading,value,date);extremes.append(button);return {button,value,date,heading};
+    };
+    const highBox=makeExtreme("high",tr("HIGH CLOSE","최고 종가")),lowBox=makeExtreme("low",tr("LOW CLOSE","최저 종가"));
     const canvas=document.createElement("canvas");canvas.className="rw-history-plot";canvas.width=720;canvas.height=380;
     const details=document.createElement("div");details.className="rw-history-details";
     const range=document.createElement("input");range.type="range";range.min="0";range.setAttribute("aria-label",tr("Inspect close by date","날짜별 종가 확인"));
-    let period=initialPeriod, series=null;
+    let period=initialPeriod, series=null, extremesData=null;
     const renderPoint=i=>{
       if(!series)return;
       const c=canvas.getContext("2d");c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,360,190);
@@ -220,6 +237,13 @@
       c.font="10px system-ui";c.fillStyle="#9ab9cb";
       for(let j=0;j<=3;j++)c.fillText(number(hi-(hi-lo)*j/3),314,14+j*50,44);
       const long=["1Y","3Y","5Y","ALL"].includes(period);c.fillText(long?series.dates[0]:series.dates[0].slice(5),8,180);c.textAlign="right";c.fillText(long?series.dates.at(-1):series.dates.at(-1).slice(5),308,180);c.textAlign="left";
+      if(extremesData){
+        for(const [idx,color] of [[extremesData.highIndex,"#ff8993"],[extremesData.lowIndex,"#83b9ff"]]){
+          const [px,py]=point(series.values[idx],idx);
+          c.beginPath();c.arc(px,py,5,0,Math.PI*2);c.fillStyle="#081522";c.fill();c.strokeStyle=color;c.lineWidth=1.6;c.stroke();
+          c.beginPath();c.arc(px,py,1.8,0,Math.PI*2);c.fillStyle=color;c.fill();
+        }
+      }
       const [x,y]=point(series.values[i],i);c.strokeStyle="#82a9bf";c.setLineDash([3,3]);c.beginPath();c.moveTo(x,10);c.lineTo(x,160);c.stroke();c.setLineDash([]);c.fillStyle=accent;c.beginPath();c.arc(x,y,3.5,0,Math.PI*2);c.fill();
       details.replaceChildren();
       const line=document.createElement("p");line.textContent=series.dates[i]+" · "+number(series.values[i])+(series.group?"":" USD");details.append(line);
@@ -239,15 +263,25 @@
           b.title=b.disabled?tr("Available when sufficient history accumulates","데이터 누적 후 선택 가능"):"";
         }
       });
-      canvas.hidden=!series;range.hidden=!series;details.hidden=!series;
+      canvas.hidden=!series;range.hidden=!series;details.hidden=!series;extremes.hidden=!series;extremesData=extrema(series);
       result.textContent=series?number(series.values.at(-1))+(series.group?"":" USD")+"  "+percent(series.change):unavailable(row);
       if(series&&warning(row))note.textContent+=" · "+tr("Last valid data retained","마지막 정상 데이터 유지");
-      if(series){range.max=String(series.dates.length-1);range.value=range.max;renderPoint(Number(range.value));}
+      if(series&&extremesData){
+        highBox.heading.textContent=series.group?tr("HIGH INDEX","최고 지수"):tr("HIGH CLOSE","최고 종가");
+        lowBox.heading.textContent=series.group?tr("LOW INDEX","최저 지수"):tr("LOW CLOSE","최저 종가");
+        highBox.value.textContent=number(extremesData.high)+(series.group?"":" USD");
+        lowBox.value.textContent=number(extremesData.low)+(series.group?"":" USD");
+        highBox.date.textContent=extremesData.highDate;lowBox.date.textContent=extremesData.lowDate;
+        range.max=String(series.dates.length-1);range.value=range.max;renderPoint(Number(range.value));
+      }
     };
     Object.keys(periods).forEach(p=>{const b=document.createElement("button");b.type="button";b.textContent=p;b.onclick=()=>{period=p;redraw();};tabs.append(b);});
+    const jumpTo=index=>{if(!series||!Number.isInteger(index))return;range.value=String(index);renderPoint(index);};
+    highBox.button.onclick=()=>jumpTo(extremesData?.highIndex);
+    lowBox.button.onclick=()=>jumpTo(extremesData?.lowIndex);
     range.oninput=()=>renderPoint(Number(range.value));
     canvas.onclick=e=>{if(!series)return;const r=canvas.getBoundingClientRect();const i=Math.max(0,Math.min(series.dates.length-1,Math.round(((e.clientX-r.left)*360/r.width-8)/300*(series.dates.length-1))));range.value=String(i);renderPoint(i);};
-    dialog.append(head,note,tabs,result,canvas,range,details);
+    dialog.append(head,note,tabs,result,extremes,canvas,range,details);
     document.body.append(dialog);const current=dialog;
     current.addEventListener("close",()=>{if(dialog===current)dialog=null;current.remove();});
     current.addEventListener("cancel",e=>{e.preventDefault();close(true);});
@@ -257,5 +291,5 @@
   function close(animated=false){const d=dialog;dialog=null;if(!d)return;const finish=()=>{if(d.open)d.close();d.remove();};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
   function reset(){generation++;source.clear();pending.clear();updated.clear();states.clear();failures.clear();ownerScope=null;hydration=null;close();}
   function purge(){reset();clearDisk();}
-  window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries};
+  window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries,extrema};
 })();
