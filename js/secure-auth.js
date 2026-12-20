@@ -6,7 +6,7 @@
   const form = document.getElementById('rwLoginForm'), message = document.getElementById('rwAuthMessage'), submit = document.getElementById('rwSignIn'), password = document.getElementById('rwPassword');
   let auth, api, activeUser, cache, flight, opened=false, epoch=0, resolveReady;
   const ready = new Promise(resolve => {resolveReady=resolve;});
-  const CACHE_TTL = 60000;
+  const CACHE_TTL = 10 * 60 * 1000;
   const isActive = () => Boolean(activeUser && document.body.dataset.rwLocked !== 'true');
   function syncAuthBootStage() {
     if(typeof window.setBootState !== 'function')return;
