@@ -1,0 +1,23 @@
+#trimDeckList .rw-asset-slot{position:relative;min-width:0}
+#trimDeckList .rw-history-expand{position:absolute;top:5%;right:6%;z-index:4;display:grid;place-items:center;width:36px;height:36px;min-width:0;min-height:0;margin:0;padding:0;border:1px solid #4c748a;border-radius:7px;background:#132c40;color:#a6e8f4;font-size:21px;line-height:1;box-shadow:none}
+#trimDeckList .rw-history-expand[hidden]{display:none!important}
+#trimDeckList .rw-asset.rw-history-flipped::before,#trimDeckList .rw-asset.rw-history-flipped::after{animation:none;opacity:0}
+#trimDeckList .rw-asset.rw-history-turn{animation:rwHistoryTurn .3s ease-out}
+@keyframes rwHistoryTurn{0%{transform:perspective(750px) rotateY(-85deg)}100%{transform:perspective(750px) rotateY(0)}}
+.rw-history-dialog{box-sizing:border-box;position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,600px);max-width:100%;max-height:78dvh;overflow:auto;padding:18px 18px calc(20px + env(safe-area-inset-bottom));border:1px solid #496b80;border-radius:18px 18px 0 0;background:#0c1c2c;color:#e5f5ff;box-shadow:0 -12px 50px #0009;z-index:99999;font:14px system-ui,sans-serif}
+.rw-history-dialog::backdrop{background:#030b15b8}
+.rw-history-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.rw-history-head h2{margin:0;font-size:22px;color:#d9eff9}
+.rw-history-close{border:1px solid #496b80;border-radius:8px;background:#162e41;color:#c2e9f2;font-size:24px;width:44px;height:44px;padding:0;line-height:1}
+.rw-history-note{font-size:12px;color:#a6becd;margin:4px 0 14px;line-height:1.4}
+.rw-history-periods{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.rw-history-periods button{background:#142a3c;color:#b4d2df;border:1px solid #39566b;border-radius:7px;min-height:40px;font-size:14px;padding:5px}
+.rw-history-periods button[aria-pressed=true]{background:#21485a;color:#8ce2f3;border-color:#64a6ba}
+.rw-history-value{font-weight:700;font-size:20px;margin:14px 0 9px}
+.rw-history-plot{display:block;width:100%;height:auto;cursor:crosshair}
+.rw-history-plot[hidden],.rw-history-details[hidden],.rw-history-dialog input[hidden]{display:none}
+.rw-history-dialog input[type=range]{width:100%;accent-color:#70d6e9;margin:6px 0}
+.rw-history-details{display:flex;flex-wrap:wrap;gap:6px 15px;color:#c4dfeb;font-size:13px}
+.rw-history-details p{width:100%;margin:2px 0}
+body[data-rw-locked] .rw-history-dialog{display:none!important}
+@media(prefers-reduced-motion:reduce){#trimDeckList .rw-asset.rw-history-turn{animation:none}}

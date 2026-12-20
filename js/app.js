@@ -2854,6 +2854,7 @@
                 rule: [h.target, h.controlType],
                 icon: icons.indexOf(h.configId),
                 count: members.length,
+                historyTickers: members.map(m => m.name),
             };
             groups.push(group);
             for (const member of members)
@@ -3448,7 +3449,7 @@
             ringNav = root.querySelector(".rw-ring-nav"),
             ringButtons = [...ringNav.querySelectorAll("[data-ring-dir]")];
         let list,
-            sel = -1,
+            sel = -1, flipped = -1,
             stopRing, ringProgress=1, ringPhase=0,
             layoutAmount=0, layoutTarget=0, barProgress=1, lastOverviewFrame=null;
         // Match the clockwise order of actual, visible pie sectors.
@@ -3480,7 +3481,29 @@
             const next=adjacentRingAsset(list,sel,Number(button.dataset.ringDir));
             if(next>=0)select(next);
         });
+        function renderDeckCard(i) {
+            const slot=grid.children[i], btn=slot?.querySelector(".rw-asset"), expand=slot?.querySelector(".rw-history-expand");
+            if(!btn || !list[i])return;
+            const back=flipped===i;
+            btn.classList.toggle("rw-history-flipped",back);
+            btn.setAttribute("aria-pressed",String(sel===i));
+            btn.setAttribute("aria-expanded",String(back));
+            if(expand)expand.hidden=!back;
+            if(back && window.RWPriceHistory) window.RWPriceHistory.drawBack(btn.firstChild,list[i]);
+            else drawCard(btn.firstChild,list[i],i,sel===i);
+        }
+        function flipCard(i) {
+            const was=flipped;
+            if(was===i){flipped=-1;select(-1);}
+            else{flipped=i;select(i);}
+            if(was>=0)renderDeckCard(was);
+            renderDeckCard(i);
+            const btn=grid.children[i]?.querySelector(".rw-asset");
+            if(btn){btn.classList.remove("rw-history-turn");void btn.offsetWidth;btn.classList.add("rw-history-turn");}
+            if(flipped===i)window.RWPriceHistory?.load(list[i]).then(()=>{if(root.contains(grid)&&flipped===i)renderDeckCard(i);});
+        }
         function select(j) {
+            if(flipped>=0 && flipped!==j){const old=flipped;flipped=-1;renderDeckCard(old);}
             if(sel!==j){
                 layoutTarget=j<0?0:1;
                 barProgress=j<0?1:0;
@@ -3492,12 +3515,9 @@
                 ? current.name + " · Cost ₩" + fmt(current.b) + " · Value ₩" + fmt(current.v) + " · " + pct(weight(current.v)) +
                     (()=>{const t=overviewTarget(current);return t?" · "+(t.direct?"":"Group ")+t.type+" "+pct(t.weight)+" · "+(t.met?"Met":"Not met"):"";})()
                 : "All assets · ₩" + fmt(total) + " · " + assets.length + " holdings");
-            for (const [i, btn] of Array.from(grid.children).entries()) {
-                const pressed = i === j;
-                if (btn.getAttribute("aria-pressed") !== String(pressed)) {
-                    btn.setAttribute("aria-pressed", String(pressed));
-                    drawCard(btn.firstChild, list[i], i, pressed);
-                }
+            for (const [i, slot] of Array.from(grid.children).entries()) {
+                const btn=slot.querySelector(".rw-asset");
+                if(btn && btn.getAttribute("aria-pressed")!==String(i===j))renderDeckCard(i);
             }
             updateRingNav();
             paint(cv, list, sel, ringProgress, ringPhase, layoutAmount, barProgress);
@@ -3511,7 +3531,7 @@
             }
         });
         function visibility() {
-            for (const b of grid.children) {
+            for (const b of grid.querySelectorAll(".rw-asset")) {
                 if (document.hidden) b.classList.remove("rw-lit");
                 else {
                     observer.unobserve(b);
@@ -3524,12 +3544,24 @@
             list = next === "stocks" ? assets : groups;
             stopRing?.();
             layoutAmount=0;layoutTarget=0;barProgress=1;lastOverviewFrame=null;
+            flipped=-1;
+            window.RWPriceHistory?.close();
             grid.replaceChildren();
             tabs[0].setAttribute("aria-pressed", String(list === groups));
             tabs[1].setAttribute("aria-pressed", String(list === assets));
             list.forEach((row, i) => {
-                const btn = document.createElement("button"),
+                const slot = document.createElement("div"),
+                    btn = document.createElement("button"),
+                    expand = document.createElement("button"),
                     face = document.createElement("canvas");
+                slot.className="rw-asset-slot";
+                expand.className="rw-history-expand";
+                expand.type="button";
+                expand.textContent="⛶";
+                expand.title="Price history";
+                expand.setAttribute("aria-label",row.name+" · Expand price history");
+                expand.hidden=true;
+                expand.onclick=e=>{e.stopPropagation();window.RWPriceHistory?.show(row);};
                 btn.className = "rw-asset";
                 btn.type = "button";
                 btn.style.setProperty("--halo", colors[i % colors.length] + "68");
@@ -3548,8 +3580,9 @@
                 face.width = 600;
                 face.height = 810;
                 btn.append(face);
-                grid.append(btn);
-                btn.onclick = () => select(sel === i ? -1 : i);
+                slot.append(btn,expand);
+                grid.append(slot);
+                btn.onclick = () => flipCard(i);
                 observer.observe(btn);
             });
             select(-1);
@@ -3593,8 +3626,9 @@
             select(j === sel ? -1 : j);
         };
         document.addEventListener("visibilitychange", visibility);
-        root.rwRepaint = () => { Array.from(grid.children).forEach((btn, i) => drawCard(btn.firstChild, list[i], i, i === sel)); updateRingNav(); paint(cv, list, sel, ringProgress, ringPhase, layoutAmount, barProgress); };
+        root.rwRepaint = () => { Array.from(grid.children).forEach((slot, i) => renderDeckCard(i)); updateRingNav(); paint(cv, list, sel, ringProgress, ringPhase, layoutAmount, barProgress); };
         root.disposeDeck = () => {
+            window.RWPriceHistory?.close();
             stopRing?.();
             observer.disconnect();
             document.removeEventListener("visibilitychange", visibility);

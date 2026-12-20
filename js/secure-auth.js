@@ -19,7 +19,7 @@
     document.body.dataset.rwLocked='true';
     document.body.dataset.rwAuthStage=stage;
     document.getElementById('rwLogin').hidden=stage!=='login';
-    cache=null; flight=null;
+    cache=null; flight=null; window.RWPriceHistory?.reset();
     syncAuthBootStage();
   }
   function checking() {
@@ -60,9 +60,32 @@
     await request;
     return true;
   }
+  async function fetchPriceHistory(tickers) {
+    await ready;
+    if(!isActive()) throw new Error('Authentication required');
+    if(!Array.isArray(tickers) || !tickers.length || tickers.length>20) throw new Error('Invalid tickers');
+    const symbols=[...new Set(tickers.map(t=>String(t).trim().toUpperCase()))];
+    if(symbols.some(t=>! /^[A-Z0-9][A-Z0-9.-]{0,14}$/.test(t))) throw new Error('Invalid ticker');
+    const user=activeUser, generation=epoch;
+    const active=()=>epoch===generation && activeUser===user && isActive();
+    const token=await user.getIdToken();
+    if(!active()) throw new Error('Session changed');
+    const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),45000);
+    try {
+      const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action:'history',idToken:token,tickers:symbols}),cache:'no-store',credentials:'omit',signal:controller.signal});
+      if(!active()) throw new Error('Session changed');
+      if(!response.ok) throw new Error('Price history request failed');
+      const result=await response.json();
+      if(!active()) throw new Error('Session changed');
+      if(result.error==='UNAUTHORIZED'){void logout();throw new Error('Access denied');}
+      if(result.ok!==true || !['captain','crew'].includes(result.role) || typeof result.history?.csv!=='string' || !Array.isArray(result.history.status)) throw new Error('Price history unavailable');
+      return result.history;
+    } finally {clearTimeout(timer);}
+  }
   window.RWSecure = {
     ready,
     isActive,
+    history:fetchPriceHistory,
     refresh:refreshBundle,
     async csv(key) {
       await ready;
