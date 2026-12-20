@@ -86,3 +86,8 @@ body[data-rw-locked] .rw-history-dialog{display:none!important}
 html.rw-history-scroll-lock{overflow:hidden!important;overscroll-behavior:none!important}
 html.rw-history-scroll-lock body{position:fixed!important;top:var(--rw-history-scroll-top,0px);left:var(--rw-history-scroll-left,0px);width:calc(100% - var(--rw-history-scrollbar-gap,0px));overflow:hidden!important;overscroll-behavior:none!important}
 .rw-history-dialog{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+
+/* Front-card emblem, aligned with the ticker without making the header taller. */
+.rw-history-dialog .rw-history-head h2{display:flex;align-items:center;gap:7px}
+.rw-history-dialog .rw-history-symbol{display:block;flex:0 0 1.4em;width:1.4em;height:1.4em;pointer-events:none}
+.rw-history-dialog .rw-history-name{min-width:0;overflow-wrap:anywhere}

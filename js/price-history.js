@@ -230,11 +230,13 @@
     for(const name of ["--rw-history-scroll-top","--rw-history-scroll-left","--rw-history-scrollbar-gap"])root.style.removeProperty(name);
     if(previous)window.scrollTo({left:previous.x,top:previous.y,behavior:"instant"});
   }
-  function show(row,initialPeriod="3M") {
+  function show(row,initialPeriod="3M",symbol=null) {
     if(!window.RWSecure?.isActive())return;
     close();
     dialog=document.createElement("dialog");dialog.className="rw-history-dialog";const accent=accentFor(row);dialog.style.setProperty("--rw-history-accent",accent);
-    const title=document.createElement("h2");title.textContent=row.name;
+    const title=document.createElement("h2");
+    if(symbol)title.append(symbol);
+    const name=document.createElement("span");name.className="rw-history-name";name.textContent=row.name;title.append(name);
     const head=document.createElement("div");head.className="rw-history-head";head.append(title);
     const exit=document.createElement("button");exit.type="button";exit.className="rw-history-close";exit.textContent="×";exit.setAttribute("aria-label",tr("Close chart","차트 닫기"));exit.onclick=()=>close(true);head.append(exit);
     const note=document.createElement("p");note.className="rw-history-note";

@@ -2928,99 +2928,21 @@
             tau = 2 * Math.PI,
             fmt = (v) => Math.round(v).toLocaleString("en-US"),
             pct = (v) => v.toFixed(2) + "%";
-        function drawCard(cv, row, i, on = false) {
-            const c = cv.getContext("2d"),
-                { name, v, b, rule, icon } = row,
-                col = colors[i % colors.length],
-                gain = v - b,
-                sign = gain > 0 ? "+" : gain < 0 ? "−" : "",
-                ink = gain > 0 ? "#ff8186" : "#7db7ff",
-                white = "#edf6ff",
-                grey = "#9cb1c6",
-                wt = weight(v);
-            c.setTransform(3, 0, 0, 3, 0, 0);
-            c.clearRect(0, 0, 200, 270);
-            const type = ["GROWTH", "CORE", "DIVIDEND", "GOLD", "CRYPTO", "EQUITY"][icon < 0 ? 5 : icon];
-            function grad(x, y, u, v, ...cl) {
-                let g = c.createLinearGradient(x, y, u, v);
-                cl.forEach((a, j) => g.addColorStop(j / (cl.length - 1), a));
+        // Reuse the exact front-card emblem in the expanded history header.
+        function drawAssetSymbol(c,icon,i,col) {
+            function grad(x,y,u,v,...cl) {
+                const g=c.createLinearGradient(x,y,u,v);
+                cl.forEach((a,j)=>g.addColorStop(j/(cl.length-1),a));
                 return g;
             }
-            function line(P, s, w = 1, f = null, close = false) {
+            function line(P,s,w=1,f=null,close=false) {
                 c.beginPath();
-                P.forEach(([x, y]) => c.lineTo(x, y));
-                if (close) c.closePath();
-                if (f) {
-                    c.fillStyle = f;
-                    c.fill();
-                }
-                if (s) {
-                    c.lineWidth = w;
-                    c.strokeStyle = s;
-                    c.stroke();
-                }
-            }
-            function txt(t, x, y, size, co, weight = 500, align = "left", max = 177) {
-                c.font = weight + " " + size + 'px "DejaVu Sans","Noto Sans CJK KR",system-ui,sans-serif';
-                c.fillStyle = co;
-                c.textAlign = align;
-                c.fillText(typeof rwTranslate === "function" ? rwTranslate(t) : t, x, y, max);
-            }
-            function frame(d) {
-                c.beginPath();
-                c.roundRect(d, d, 200 - 2 * d, 270 - 2 * d, 14 - d * 0.55);
+                P.forEach(([x,y])=>c.lineTo(x,y));
+                if(close)c.closePath();
+                if(f){c.fillStyle=f;c.fill();}
+                if(s){c.lineWidth=w;c.strokeStyle=s;c.stroke();}
             }
             c.save();
-            frame(1);
-            c.clip();
-            c.fillStyle = grad(0, 0, 180, 230, "#122437", "#07101e", "#0c1c2c");
-            c.fillRect(0, 0, 200, 270);
-            let aura = c.createRadialGradient(100, 81, 1, 100, 81, 111);
-            aura.addColorStop(0, col + "43");
-            aura.addColorStop(1, col + "00");
-            c.fillStyle = aura;
-            c.fillRect(0, 0, 200, 150);
-            for (let j = -120; j < 240; j += 7)
-                line(
-                    [
-                        [j, 0],
-                        [j + 112, 137],
-                    ],
-                    col + "0e",
-                    0.55,
-                );
-            for (let j = 0; j < 6; j++) {
-                let pts = [];
-                for (let x = 0; x <= 200; x += 2)
-                    pts.push([
-                        x,
-                        110 + 3 * j + 6 * Math.sin(x * 0.043 + j * 0.3 + i) + 10 * Math.cos(x * 0.022 + j * 0.16),
-                    ]);
-                line(pts, col + "36", 0.6);
-            }
-            c.save();
-            c.translate(100, 78);
-            function ring(r, co, w) {
-                c.beginPath();
-                c.arc(0, 0, r, 0, Math.PI * 2);
-                c.strokeStyle = co;
-                c.lineWidth = w;
-                c.stroke();
-            }
-            ring(42, col + "40", 0.6);
-            ring(38, col + "72", 0.55);
-            ring(35, "#ffffff1b", 0.4);
-            for (let j = 0; j < 48; j++) {
-                c.rotate(Math.PI / 24);
-                line(
-                    [
-                        [0, 39],
-                        [0, j % 6 ? 41 : 45],
-                    ],
-                    j % 6 ? col + "60" : col,
-                    0.8,
-                );
-            }
             let metal = grad(-25, -30, 27, 29, "#ffffff", col, "#173044", col, "#ffffff"),
                 light = grad(-20, -20, 25, 25, "#fff", col, col + "45");
             function face(p, f = metal) {
@@ -3202,6 +3124,114 @@
                     light,
                 );
             }
+            c.restore();
+        }
+        function makeHistorySymbol(row,i) {
+            const canvas=document.createElement("canvas");
+            canvas.width=96;canvas.height=96;
+            canvas.className="rw-history-symbol";
+            canvas.setAttribute("aria-hidden","true");
+            const c=canvas.getContext("2d");
+            if(c){
+                c.translate(48,48);c.scale(1.1,1.1);
+                drawAssetSymbol(c,row.icon,i,colors[i%colors.length]);
+            }
+            return canvas;
+        }
+        function drawCard(cv, row, i, on = false) {
+            const c = cv.getContext("2d"),
+                { name, v, b, rule, icon } = row,
+                col = colors[i % colors.length],
+                gain = v - b,
+                sign = gain > 0 ? "+" : gain < 0 ? "−" : "",
+                ink = gain > 0 ? "#ff8186" : "#7db7ff",
+                white = "#edf6ff",
+                grey = "#9cb1c6",
+                wt = weight(v);
+            c.setTransform(3, 0, 0, 3, 0, 0);
+            c.clearRect(0, 0, 200, 270);
+            const type = ["GROWTH", "CORE", "DIVIDEND", "GOLD", "CRYPTO", "EQUITY"][icon < 0 ? 5 : icon];
+            function grad(x, y, u, v, ...cl) {
+                let g = c.createLinearGradient(x, y, u, v);
+                cl.forEach((a, j) => g.addColorStop(j / (cl.length - 1), a));
+                return g;
+            }
+            function line(P, s, w = 1, f = null, close = false) {
+                c.beginPath();
+                P.forEach(([x, y]) => c.lineTo(x, y));
+                if (close) c.closePath();
+                if (f) {
+                    c.fillStyle = f;
+                    c.fill();
+                }
+                if (s) {
+                    c.lineWidth = w;
+                    c.strokeStyle = s;
+                    c.stroke();
+                }
+            }
+            function txt(t, x, y, size, co, weight = 500, align = "left", max = 177) {
+                c.font = weight + " " + size + 'px "DejaVu Sans","Noto Sans CJK KR",system-ui,sans-serif';
+                c.fillStyle = co;
+                c.textAlign = align;
+                c.fillText(typeof rwTranslate === "function" ? rwTranslate(t) : t, x, y, max);
+            }
+            function frame(d) {
+                c.beginPath();
+                c.roundRect(d, d, 200 - 2 * d, 270 - 2 * d, 14 - d * 0.55);
+            }
+            c.save();
+            frame(1);
+            c.clip();
+            c.fillStyle = grad(0, 0, 180, 230, "#122437", "#07101e", "#0c1c2c");
+            c.fillRect(0, 0, 200, 270);
+            let aura = c.createRadialGradient(100, 81, 1, 100, 81, 111);
+            aura.addColorStop(0, col + "43");
+            aura.addColorStop(1, col + "00");
+            c.fillStyle = aura;
+            c.fillRect(0, 0, 200, 150);
+            for (let j = -120; j < 240; j += 7)
+                line(
+                    [
+                        [j, 0],
+                        [j + 112, 137],
+                    ],
+                    col + "0e",
+                    0.55,
+                );
+            for (let j = 0; j < 6; j++) {
+                let pts = [];
+                for (let x = 0; x <= 200; x += 2)
+                    pts.push([
+                        x,
+                        110 + 3 * j + 6 * Math.sin(x * 0.043 + j * 0.3 + i) + 10 * Math.cos(x * 0.022 + j * 0.16),
+                    ]);
+                line(pts, col + "36", 0.6);
+            }
+            c.save();
+            c.translate(100, 78);
+            function ring(r, co, w) {
+                c.beginPath();
+                c.arc(0, 0, r, 0, Math.PI * 2);
+                c.strokeStyle = co;
+                c.lineWidth = w;
+                c.stroke();
+            }
+            ring(42, col + "40", 0.6);
+            ring(38, col + "72", 0.55);
+            ring(35, "#ffffff1b", 0.4);
+            for (let j = 0; j < 48; j++) {
+                c.rotate(Math.PI / 24);
+                line(
+                    [
+                        [0, 39],
+                        [0, j % 6 ? 41 : 45],
+                    ],
+                    j % 6 ? col + "60" : col,
+                    0.8,
+                );
+            }
+            drawAssetSymbol(c,icon,i,col);
             c.restore();
             txt(name, 13, 25, name === "INDIVIDUAL" ? 14 : 17, white, 700, "left", 142);
             txt("0" + (i + 1), 186, 24, 11, col, 600, "right");
@@ -3600,7 +3630,7 @@
                 expand.title="Price history";
                 expand.setAttribute("aria-label",row.name+" · Expand price history");
                 expand.hidden=true;
-                expand.onclick=e=>{e.stopPropagation();window.RWPriceHistory?.show(row);};
+                expand.onclick=e=>{e.stopPropagation();window.RWPriceHistory?.show(row,"3M",makeHistorySymbol(row,i));};
                 btn.className = "rw-asset";
                 btn.type = "button";
                 btn.style.setProperty("--halo", colors[i % colors.length] + "68");
