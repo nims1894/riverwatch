@@ -81,3 +81,8 @@ body[data-rw-locked] .rw-history-dialog{display:none!important}
  .rw-history-dialog{padding-top:10px}
  .rw-history-dialog .rw-history-periods button{min-height:36px}
 }
+
+/* Freeze the document behind the modal, including mobile browser/WebView touch scrolling. */
+html.rw-history-scroll-lock{overflow:hidden!important;overscroll-behavior:none!important}
+html.rw-history-scroll-lock body{position:fixed!important;top:var(--rw-history-scroll-top,0px);left:var(--rw-history-scroll-left,0px);width:calc(100% - var(--rw-history-scrollbar-gap,0px));overflow:hidden!important;overscroll-behavior:none!important}
+.rw-history-dialog{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}

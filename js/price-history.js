@@ -208,6 +208,28 @@
     }
     c.restore();
   }
+  // Native modal dialogs make the background inert, but do not lock document scrolling.
+  const scrollOwners=new Set();
+  let savedPageScroll=null;
+  function lockPageScroll(owner){
+    if(scrollOwners.has(owner))return;
+    scrollOwners.add(owner);
+    if(scrollOwners.size!==1)return;
+    const root=document.documentElement;
+    savedPageScroll={x:window.scrollX,y:window.scrollY};
+    root.style.setProperty("--rw-history-scroll-top",(-savedPageScroll.y)+"px");
+    root.style.setProperty("--rw-history-scroll-left",(-savedPageScroll.x)+"px");
+    root.style.setProperty("--rw-history-scrollbar-gap",Math.max(0,window.innerWidth-root.clientWidth)+"px");
+    root.classList.add("rw-history-scroll-lock");
+  }
+  function unlockPageScroll(owner){
+    if(!scrollOwners.delete(owner)||scrollOwners.size)return;
+    const root=document.documentElement;
+    const previous=savedPageScroll;savedPageScroll=null;
+    root.classList.remove("rw-history-scroll-lock");
+    for(const name of ["--rw-history-scroll-top","--rw-history-scroll-left","--rw-history-scrollbar-gap"])root.style.removeProperty(name);
+    if(previous)window.scrollTo({left:previous.x,top:previous.y,behavior:"instant"});
+  }
   function show(row,initialPeriod="3M") {
     if(!window.RWSecure?.isActive())return;
     close();
@@ -283,12 +305,12 @@
     canvas.onclick=e=>{if(!series)return;const r=canvas.getBoundingClientRect();const i=Math.max(0,Math.min(series.dates.length-1,Math.round(((e.clientX-r.left)*360/r.width-8)/300*(series.dates.length-1))));range.value=String(i);renderPoint(i);};
     dialog.append(head,note,tabs,result,extremes,canvas,range,details);
     document.body.append(dialog);const current=dialog;
-    current.addEventListener("close",()=>{if(dialog===current)dialog=null;current.remove();});
+    current.addEventListener("close",()=>{if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);});
     current.addEventListener("cancel",e=>{e.preventDefault();close(true);});
     current.addEventListener("click",e=>{if(e.target===current){const r=current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close(true);}});
-    current.showModal();redraw();load(row,()=>{if(dialog===current)redraw();}).then(()=>{if(dialog===current)redraw();});
+    lockPageScroll(current);try{current.showModal();}catch(error){if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);throw error;}redraw();load(row,()=>{if(dialog===current)redraw();}).then(()=>{if(dialog===current)redraw();});
   }
-  function close(animated=false){const d=dialog;dialog=null;if(!d)return;const finish=()=>{if(d.open)d.close();d.remove();};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
+  function close(animated=false){const d=dialog;dialog=null;if(!d)return;const finish=()=>{try{if(d.open)d.close();}finally{d.remove();unlockPageScroll(d);}};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
   function reset(){generation++;source.clear();pending.clear();updated.clear();states.clear();failures.clear();ownerScope=null;hydration=null;close();}
   function purge(){reset();clearDisk();}
   window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries,extrema};
