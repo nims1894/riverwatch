@@ -40,6 +40,10 @@ body[data-rw-locked] #dashboard,body[data-rw-locked] #rwAuthBar,body[data-rw-loc
 #rwLogout{min-height:44px;display:inline-flex;align-items:center;justify-content:center;margin:0;padding:0 9px;border:0;background:transparent;color:#92aebd;font:600 12px/1.3 system-ui,sans-serif;cursor:pointer;box-shadow:none} #rwLogout:hover,#rwLogout:focus-visible{color:#67dcea;text-decoration:underline} #rwRole:after{content:' ·';margin-left:5px;color:#527080}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
+<style>
+body[data-rw-resuming] #bootMonitor{display:none!important}
+body[data-rw-resuming] #enterBridgeBtn:disabled{opacity:.75}
+</style>
 </head>
 <body data-rw-locked="true" data-rw-auth-stage="checking">
 <div id="rwLogin" data-rw-no-translate hidden><form id="rwLoginForm"><img src="icons/koru-mark.svg" width="54" height="54" alt=""><h1>RiverWatch</h1><p class="rw-auth-sub">RV KORU · SECURE ACCESS</p><label for="rwEmail">Email</label><input type="email" id="rwEmail" required autocomplete="username"><label for="rwPassword">Password</label><input type="password" id="rwPassword" required autocomplete="current-password"><label class="rw-remember"><input id="rwRemember" type="checkbox" checked> 이 기기에서 로그인 유지</label><button id="rwSignIn" type="submit" disabled>ENTER BRIDGE</button><button id="rwRetry" type="button" hidden>다시 시도</button><p id="rwAuthMessage" aria-live="polite">인증 시스템 초기화 중…</p></form></div>
@@ -287,11 +291,12 @@ body[data-rw-locked] #dashboard,body[data-rw-locked] #rwAuthBar,body[data-rw-loc
     </section>
 
 <div id="rwAuthBar" data-rw-no-translate><span id="rwRole"></span><button id="rwLogout" type="button">LOG OUT</button></div>
-<script src="js/secure-auth.js?v=secure-20261220-2"></script>
+<script src="js/secure-auth.js?v=secure-20261220-3"></script>
 <script src="js/data.js?v=secure-20261220-1"></script>
 <script src="js/marketEngine.js?v=secure-20261220-1"></script>
 <script src="js/mobile-header-config.js"></script>
 <script src="js/app.js?v=secure-20261220-1"></script>
+<script src="js/navigation-resume.js?v=1"></script>
 <script>if(typeof recordCaptainOrderTransition==='function'){recordCaptainOrderTransition=function(){riverwatch.calc.captainOrderHistoryState="READ_ONLY"};}</script>
 <script>window.addEventListener("DOMContentLoaded",()=>{document.querySelectorAll("a.rw-version-link").forEach(a=>{a.href="./legacy/v1.2/index.html";});});</script>
 <script>if("serviceWorker" in navigator){window.addEventListener("load",()=>{navigator.serviceWorker.register("./service-worker.js",{updateViaCache:"none"}).catch(()=>{});});}</script>

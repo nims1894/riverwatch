@@ -6,6 +6,8 @@
   const form = document.getElementById('rwLoginForm'), message = document.getElementById('rwAuthMessage'), submit = document.getElementById('rwSignIn'), password = document.getElementById('rwPassword');
   let auth, api, activeUser, cache, flight, opened=false, epoch=0, resolveReady;
   const ready = new Promise(resolve => {resolveReady=resolve;});
+  const CACHE_TTL = 60000;
+  const isActive = () => Boolean(activeUser && document.body.dataset.rwLocked !== 'true');
   function syncAuthBootStage() {
     if(typeof window.setBootState !== 'function')return;
     const stage=document.body.dataset.rwAuthStage;
@@ -40,31 +42,39 @@
     } finally {clearTimeout(timer);}
   }
   async function logout() {
-    lock(); epoch++; activeUser=null;
+    window.RWResume?.clear(); lock(); epoch++; activeUser=null;
     try {await api.signOut(auth); location.reload();} catch {message.textContent='로그아웃 실패 · 인터넷 연결을 확인하고 다시 시도하세요.'; document.getElementById('rwRetry').hidden=false;}
   }
+  async function refreshBundle(force=false) {
+    await ready;
+    if(!isActive()) throw new Error('Authentication required');
+    if(flight) {await flight; return true;}
+    if(!force && cache && Date.now()-cache.time<CACHE_TTL) return false;
+    const user=activeUser, generation=epoch;
+    const request=fetchBundle(user).then(result=>{
+      if(epoch!==generation || activeUser!==user || !isActive()) throw new Error('Session changed');
+      cache={data:result.csv,time:Date.now()};
+    }).catch(e=>{if(e.denied && epoch===generation) void logout();throw e;})
+      .finally(()=>{if(flight===request)flight=null;});
+    flight=request;
+    await request;
+    return true;
+  }
   window.RWSecure = {
+    ready,
+    isActive,
+    refresh:refreshBundle,
     async csv(key) {
       await ready;
-      if(!activeUser || document.body.dataset.rwLocked==='true') throw new Error('Authentication required');
+      if(!isActive()) throw new Error('Authentication required');
       if(!keys.includes(key)) throw new Error('Invalid dataset');
-      if(!cache || Date.now()-cache.time>10000) {
-        if(!flight) {
-          const user=activeUser, generation=epoch;
-          flight=fetchBundle(user).then(result=>{
-            if(epoch!==generation || activeUser!==user) throw new Error('Session changed');
-            cache={data:result.csv,time:Date.now()};
-            return cache;
-          }).catch(e=>{if(e.denied) void logout();throw e;}).finally(()=>{flight=null;});
-        }
-        await flight;
-      }
-      if(!cache) throw new Error('Session changed');
+      if(!cache) await refreshBundle(false);
+      if(!isActive() || !cache) throw new Error('Session changed');
       return cache.data[key];
     }
   };
   form.addEventListener('submit',async e=>{
-    e.preventDefault(); if(!auth||!api)return; submit.disabled=true; message.textContent='인증 중…';
+    e.preventDefault(); if(!auth||!api)return; window.RWResume?.clear(); submit.disabled=true; message.textContent='인증 중…';
     try {
       await api.setPersistence(auth,document.getElementById('rwRemember').checked?api.browserLocalPersistence:api.browserSessionPersistence);
       await api.signInWithEmailAndPassword(auth,document.getElementById('rwEmail').value.trim(),password.value);
@@ -74,7 +84,7 @@
   document.getElementById('rwLogout').addEventListener('click',logout);
   document.getElementById('rwRetry').addEventListener('click',()=>location.reload());
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-  window.addEventListener('pagehide',()=>{lock();});
+  window.addEventListener('pagehide',()=>{epoch++;lock();});
   (async()=>{
     try {
       const [app,sdk]=await Promise.all([
@@ -84,8 +94,8 @@
       api=sdk; auth=api.getAuth(app.initializeApp({apiKey:'AIzaSyBOYvKDvKoQksC6m4WcH38OreZLucjp2a8',authDomain:'riverwatch-e520e.firebaseapp.com',projectId:'riverwatch-e520e',appId:'1:189106467833:web:1206d805b3eb1483dec328'},'riverwatch-secure-preview'));
       api.onAuthStateChanged(auth,async user=>{
         const generation=++epoch;
-        if(!user){activeUser=null;lock();if(opened){location.reload();return;}submit.disabled=false;message.textContent='등록된 계정으로 로그인하세요.';return;}
-        if(opened&&user.uid!==activeUser?.uid){lock();location.reload();return;}
+        if(!user){window.RWResume?.clear();activeUser=null;lock();if(opened){location.reload();return;}submit.disabled=false;message.textContent='등록된 계정으로 로그인하세요.';return;}
+        if(opened&&user.uid!==activeUser?.uid){window.RWResume?.clear();lock();location.reload();return;}
         submit.disabled=true;message.textContent='접근 권한 및 데이터 연결 확인 중…';
         checking();
         try {
@@ -98,12 +108,12 @@
           opened=true;resolveReady();
         } catch(e) {
           if(generation!==epoch)return;
-          lock(e.denied?'login':'error');message.textContent=e.denied?'접근 권한이 없습니다. 등록 계정을 확인하세요.':'데이터 연결에 실패했습니다. 다시 시도해 주세요.';
+          window.RWResume?.clear();lock(e.denied?'login':'error');message.textContent=e.denied?'접근 권한이 없습니다. 등록 계정을 확인하세요.':'데이터 연결에 실패했습니다. 다시 시도해 주세요.';
           document.getElementById('rwRetry').hidden=false;
           if(e.denied){try{await api.signOut(auth);}catch{}}
           submit.disabled=false;
         }
       });
-    } catch {lock('error');message.textContent='인증 모듈 로딩 실패 · 인터넷 연결을 확인하세요.';document.getElementById('rwRetry').hidden=false;}
+    } catch {window.RWResume?.clear();lock('error');message.textContent='인증 모듈 로딩 실패 · 인터넷 연결을 확인하세요.';document.getElementById('rwRetry').hidden=false;}
   })();
 })();
