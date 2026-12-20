@@ -7,7 +7,7 @@
 #trimDeckList .rw-asset.rw-history-flipped::after{background:linear-gradient(112deg,transparent 22%,#73d7ff18 35%,#b7a4ff40 43%,#e1faff6b 50%,#a8ffd540 57%,#75d1f91c 65%,transparent 78%);mix-blend-mode:screen;opacity:.09;animation:rwHistoryHolo 1s ease-out .25s 1 both}
 @keyframes rwHistoryHolo{0%{transform:translateX(-105%);opacity:0}22%{opacity:.33}65%{opacity:.32}98%{transform:translateX(105%);opacity:0}100%{transform:none;opacity:.09}}
 #trimDeckList .rw-asset-slot.rw-history-turning{will-change:transform;transform-origin:center center;pointer-events:none;backface-visibility:hidden}
-.rw-history-dialog{box-sizing:border-box;position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,600px);max-width:100%;max-height:78dvh;overflow:auto;padding:18px 18px calc(20px + env(safe-area-inset-bottom));border:1px solid #496b80;border-radius:18px 18px 0 0;background:#0c1c2c;color:#e5f5ff;box-shadow:0 -12px 50px #0009;z-index:99999;font:14px system-ui,sans-serif}
+.rw-history-dialog{box-sizing:border-box;position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,600px);max-width:100%;max-height:calc(100vh - 16px);max-height:calc(100dvh - max(10px, env(safe-area-inset-top)));overflow:auto;padding:18px 18px calc(20px + env(safe-area-inset-bottom));border:1px solid #496b80;border-radius:18px 18px 0 0;background:#0c1c2c;color:#e5f5ff;box-shadow:0 -12px 50px #0009;z-index:99999;font:14px system-ui,sans-serif}
 .rw-history-dialog::backdrop{background:#030b15b8}
 .rw-history-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .rw-history-head h2{margin:0;font-size:22px;color:#d9eff9}
@@ -26,7 +26,7 @@ body[data-rw-locked] .rw-history-dialog{display:none!important}
 
 
 /* Expanded back face: same framing, colors and ink as the deck card. */
-.rw-history-dialog{background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--rw-history-accent,#71d8ed) 16%,transparent),transparent 47%),linear-gradient(150deg,#122437,#07101e 50%,#0c1c2c);border:1px solid var(--rw-history-accent,#71d8ed);box-shadow:0 -12px 50px #0009,inset 0 0 0 6px #07101e66;border-radius:15px 15px 0 0;padding:20px 19px calc(18px + env(safe-area-inset-bottom));max-height:78dvh}
+.rw-history-dialog{background:radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--rw-history-accent,#71d8ed) 16%,transparent),transparent 47%),linear-gradient(150deg,#122437,#07101e 50%,#0c1c2c);border:1px solid var(--rw-history-accent,#71d8ed);box-shadow:0 -12px 50px #0009,inset 0 0 0 6px #07101e66;border-radius:15px 15px 0 0;padding:20px 19px calc(18px + env(safe-area-inset-bottom));max-height:calc(100vh - 16px);max-height:calc(100dvh - max(10px, env(safe-area-inset-top)))}
 .rw-history-dialog[open]{animation:rwHistorySheetIn .32s cubic-bezier(.2,.75,.25,1) both}
 .rw-history-dialog[open]::backdrop{animation:rwHistoryBackdrop .28s ease-out both}
 @keyframes rwHistorySheetIn{from{transform:translateY(105%)}to{transform:translateY(0)}}
@@ -51,3 +51,18 @@ body[data-rw-locked] .rw-history-dialog{display:none!important}
 .rw-history-extreme small{grid-column:1/-1;font-size:10px;color:#9cb1c6}
 .rw-history-extreme:focus-visible{outline:2px solid var(--rw-history-accent,#71d8ed);outline-offset:2px}
 @media(min-width:430px){.rw-history-extreme{grid-template-columns:1fr auto}.rw-history-extreme strong{grid-column:2;grid-row:1/3}.rw-history-extreme small{grid-column:1;grid-row:2}}
+
+/* Fit all controls in the visible mobile viewport before falling back to scrolling. */
+@media(max-height:700px) and (max-width:600px){
+ .rw-history-dialog{padding:13px 14px calc(12px + env(safe-area-inset-bottom))}
+ .rw-history-head{padding-bottom:5px}
+ .rw-history-note{margin:3px 0 9px}
+ .rw-history-periods button{min-height:36px;padding:4px}
+ .rw-history-value{margin:10px 0 6px}
+ .rw-history-extreme{padding:5px 7px}
+ .rw-history-dialog input[type=range]{margin:4px 0}
+ .rw-history-details{gap:3px 10px}
+}
+@media(max-height:540px){
+ .rw-history-dialog .rw-history-plot{width:min(100%,300px);margin-inline:auto}
+}
