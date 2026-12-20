@@ -144,7 +144,9 @@
   window.addEventListener('popstate', event => {
     if (appMode && event.state?.rwFirstScreen?.scope === key &&
         event.state.rwFirstScreen.kind === 'floor') {
-      ensureAppFirstScreen();
+      // The active entry already exists immediately ahead. Reuse it instead
+      // of adding a synthetic entry that mobile browsers may skip next time.
+      history.forward();
       return;
     }
     const page = historyPage(event.state);
