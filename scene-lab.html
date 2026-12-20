@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RiverWatch · Boat Scene Lab</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#07111d;
+  --panel:#0c1927;
+  --line:#203247;
+  --text:#e8f0f7;
+  --muted:#8fa2b5;
+  --accent:#77c9ff;
+  --stage:#020e22;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.35 system-ui,-apple-system,Segoe UI,sans-serif}
+.lab{max-width:1100px;margin:auto;padding:18px}
+.lab-head{display:flex;justify-content:space-between;gap:12px;align-items:end;margin-bottom:14px}
+.lab-head h1{font-size:20px;margin:0}.meta{color:var(--muted);font-size:11px}
+.row,.statebar{display:flex;gap:7px;flex-wrap:wrap}.btn{border:1px solid var(--line);background:#102033;color:var(--text);border-radius:8px;padding:8px 11px;cursor:pointer;min-height:38px}.btn.active{outline:2px solid var(--accent);border-color:transparent}.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.workspace{display:grid;grid-template-columns:minmax(320px,470px) 1fr;gap:16px;align-items:start}
+.preview-panel,.controls{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+.device-wrap{display:flex;justify-content:center;padding:12px 0;overflow-x:auto}.stage-shell{width:390px;max-width:none;flex:0 0 auto}.stage-label{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;margin-bottom:6px}
+.stage{position:relative;width:100%;height:140px;overflow:hidden;background:var(--stage);border-radius:18px;border:1px solid #2a4056}
+.boat-layer,.wave-layer,.rear-wave-layer{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.wave-placement,.rear-wave-placement{position:absolute;left:50%;top:50%;pointer-events:none;will-change:transform}
+.wave-motion,.rear-wave-motion{position:relative;pointer-events:none;will-change:transform}
+.wave-layer img,.rear-wave-layer img{position:relative;display:block;max-width:none;user-select:none;pointer-events:none;will-change:opacity}
+.wave-layer img.swap{animation:assetFade .22s ease-out}
+.boat-placement{position:absolute;left:50%;top:50%;pointer-events:none;will-change:transform}
+.boat-motion{position:relative;pointer-events:none;will-change:transform}
+.boat-layer img{position:relative;display:block;max-width:none;user-select:none;pointer-events:none;will-change:opacity}
+.boat-layer img.swap{animation:assetFade .22s ease-out}
+.common-ui-layer{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.common-ui-placement{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
+.header-id{display:flex;align-items:flex-start;gap:7px;white-space:nowrap}
+.header-symbol{display:block;width:36px;height:36px;flex:none;filter:drop-shadow(0 0 4px rgba(80,220,226,.12))}
+.header-brand-copy{position:relative;line-height:1}
+.header-vessel{font-size:10px;font-weight:700;letter-spacing:.05em;color:#8faac5;margin:1px 0 2px}
+.header-brand{font-size:25px;font-weight:800;letter-spacing:-.04em;color:#edf5ff}
+.header-sync-row{position:absolute;display:flex;align-items:center;white-space:nowrap;color:#7f93aa;font-size:9px;line-height:1}
+.header-online{font-weight:800;color:#3dd58a;margin-left:3px}
+.header-retry{position:absolute;left:0;top:0;display:grid;place-items:center;border:1px solid #42536a;border-radius:50%;background:rgba(9,20,34,.78);color:#7f93aa;padding:0;font:700 11px/1 system-ui;pointer-events:auto;cursor:pointer;transform-origin:center;will-change:transform}
+.header-retry-glyph{display:block;line-height:1;transform-origin:center;pointer-events:none}
+.header-retry:active{filter:brightness(1.15)}
+@keyframes assetFade{from{opacity:.2}to{opacity:1}}
+.guide{position:absolute;z-index:999;pointer-events:none;display:none}.guide.center{left:50%;top:0;bottom:0;border-left:1px dashed #ffdd66}.guide.water{left:0;right:0;top:74%;border-top:1px dashed #65e0a3}.guide.safe{inset:8px;border:1px dashed #d778ff}.guides-on .guide{display:block}
+.section{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}.section:first-child{border:0;margin-top:0;padding-top:0}.section h2{font-size:12px;letter-spacing:.08em;color:var(--muted);margin:0 0 9px}.grid{display:grid;grid-template-columns:repeat(4,minmax(80px,1fr));gap:8px}.field label{display:block;color:var(--muted);font-size:10px;margin-bottom:4px}.field input{width:100%;background:#081522;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px;min-height:36px}.readout{white-space:pre-wrap;background:#06101a;border:1px solid var(--line);border-radius:8px;padding:9px;color:#bcd1e2;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:220px;overflow:auto}.hint{color:var(--muted);font-size:11px;margin-top:8px}.statusline{margin-top:8px;color:#9fc8e5;font-size:11px}.scope{padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:#081522;color:#b7c8d8;font-size:11px}.saved{color:#72e0aa}
+.control-tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:3px;margin-bottom:12px;scrollbar-width:thin}
+.tab-btn{flex:0 0 auto;border:1px solid var(--line);background:#0a1725;color:#8fa2b5;border-radius:8px;padding:8px 10px;min-height:36px;cursor:pointer;font-size:11px;font-weight:700;letter-spacing:.04em}
+.tab-btn.active{color:#dff4ff;border-color:#4ca4d2;background:#10263a;box-shadow:inset 0 0 0 1px rgba(119,201,255,.08)}
+.tab-panel{display:none}.tab-panel.active{display:block}
+.tab-panel>.section:first-child{border-top:0;margin-top:0;padding-top:0}
+.ui-preview-note{color:#6f8296;font-size:10px;margin-top:6px}
+@media(max-width:760px){.lab{padding:10px}.workspace{grid-template-columns:1fr}.preview-panel{position:static;top:auto;z-index:auto}.grid{grid-template-columns:repeat(2,1fr)}.stage{height:140px}.controls{padding-bottom:calc(18px + env(safe-area-inset-bottom))}html{scroll-padding-bottom:42vh}body{overflow-y:auto;-webkit-overflow-scrolling:touch}}
+@media(prefers-reduced-motion:reduce){.boat-layer img.swap,.wave-layer img.swap{animation:none!important}}
+
+.intro-stage{position:relative;width:100%;height:520px;overflow:hidden;background:#020e22;border-radius:18px;border:1px solid #2a4056;display:none}
+.intro-stage.active{display:block}.stage.hidden{display:none}
+.intro-scene{position:absolute;left:50%;top:36%;width:390px;height:220px;transform:translate(-50%,-50%);transform-origin:center;pointer-events:none}
+.intro-scene img{position:absolute;left:0;top:0;width:100%;height:auto;object-fit:contain;pointer-events:none}.intro-rear{z-index:10}.intro-boat{z-index:20}.intro-front{z-index:30}.intro-birds{z-index:40}
+.intro-copy{position:absolute;left:50%;top:58%;transform:translateX(-50%);width:88%;text-align:center}.intro-lockup{display:flex;justify-content:center;align-items:center;gap:9px}.intro-lockup img{width:42px;height:42px}.intro-title{font-size:34px;font-weight:800;letter-spacing:-.04em}.intro-vessel{font-size:12px;letter-spacing:.14em;color:#9fc8e5;margin-top:4px}.intro-version{font-size:10px;color:#6f8296;margin-top:3px}.intro-motto{margin-top:26px;font-size:16px;line-height:1.65;color:#bcd1e2}.intro-motto p{margin:0}.intro-motto p:first-child{color:#edf5ff}.intro-enter{margin-top:25px;font-size:10px;letter-spacing:.18em;color:#77c9ff}.intro-stage.play .intro-scene{animation:introSceneIn var(--intro-scene-duration,2.2s) ease-out both}.intro-stage.play .intro-copy{animation:introCopyIn var(--intro-copy-duration,1.8s) ease-out var(--intro-copy-delay,.55s) both}@keyframes introSceneIn{from{opacity:0;transform:translate(-50%,-44%) scale(.94)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}@keyframes introCopyIn{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+</style>
+</head>
+<body>
+<div class="lab">
+  <div class="lab-head">
+    <div><h1>RiverWatch · Boat Scene Lab</h1><div class="meta">Tabbed Scene Controls · Boat / Waves / Trend / Common UI / Intro · v6.2</div></div>
+    <div id="deviceMeta" class="meta"></div>
+  </div>
+
+  <div class="row" style="margin-bottom:12px">
+    <button class="btn" id="guideBtn" type="button">GUIDES</button>
+    <button class="btn" id="pauseBtn" type="button">PAUSE</button>
+    <button class="btn" id="restartBtn" type="button">RESTART</button>
+    <button class="btn active" id="forceMotionBtn" type="button">FORCE MOTION</button>
+  </div>
+
+  <div class="workspace">
+    <section class="preview-panel">
+      <div class="device-wrap">
+        <div class="stage-shell">
+          <div class="stage-label"><span>MOBILE HEADER · SCENE + COMMON UI</span><span id="stageSize"></span></div>
+          <div id="stage" class="stage">
+            <div id="rearWaveLayer" class="rear-wave-layer"><div id="rearWavePlacement" class="rear-wave-placement"><div id="rearWaveMotion" class="rear-wave-motion"><img id="rearWaveImg" src="assets/scene-header/rear-waves/Rear_Wave_Common.png" alt="RiverWatch common rear wave asset"></div></div></div>
+            <div id="waveLayer" class="wave-layer"><div id="wavePlacement" class="wave-placement"><div id="waveMotion" class="wave-motion"><img id="waveImg" alt="RiverWatch front wave state asset"></div></div></div>
+            <div id="boatLayer" class="boat-layer">
+              <div id="boatPlacement" class="boat-placement">
+                <div id="boatMotion" class="boat-motion">
+                  <img id="boatImg" alt="RiverWatch boat state asset">
+                </div>
+              </div>
+            </div>
+            <div id="trendDarkCloudLayer" class="common-ui-layer"><div id="trendDarkCloudPlacement" class="common-ui-placement"><div id="trendDarkCloudMotion"><img id="trendDarkCloudImg" src="assets/scene-header/trends/Trend_DarkCloud.png" alt="Dark cloud trend asset" style="display:block;width:390px;height:auto;pointer-events:none"></div></div></div>
+            <div id="trendRainLayer" class="common-ui-layer"><div id="trendRainPlacement" class="common-ui-placement"><div id="trendRainMotion"><img id="trendRainImg" src="assets/scene-header/trends/Trend_Rain.png" alt="Rain trend asset" style="display:block;width:390px;height:auto;pointer-events:none"></div></div></div>
+            <div id="trendLightningLayer" class="common-ui-layer"><div id="trendLightningPlacement" class="common-ui-placement"><div id="trendLightningMotion"><img id="trendLightningImg" src="assets/scene-header/trends/Trend_Lightning.png" alt="Lightning trend asset" style="display:block;width:390px;height:auto;pointer-events:none"></div></div></div>
+            <div id="trendCloudLayer" class="common-ui-layer"><div id="trendCloudPlacement" class="common-ui-placement"><div id="trendCloudMotion"><img id="trendCloudImg" src="assets/scene-header/trends/Trend_Cloud.png" alt="Cloud trend asset" style="display:block;width:390px;height:auto;pointer-events:none"></div></div></div>
+            <div id="trendBirdsLayer" class="common-ui-layer"><div id="trendBirdsPlacement" class="common-ui-placement"><div id="trendBirdsMotion"><img id="trendBirdsImg" src="assets/scene-header/trends/Trend_Birds.png" alt="Birds trend asset" style="display:block;width:390px;height:auto;pointer-events:none"></div></div></div>
+            <div id="commonUiLayer" class="common-ui-layer">
+              <div id="commonUiPlacement" class="common-ui-placement">
+                <div class="header-id">
+                  <img id="headerSymbol" class="header-symbol" src="icons/koru-mark.svg" alt="Koru symbol">
+                  <div id="headerBrandCopy" class="header-brand-copy">
+                    <div class="header-vessel">RV Koru</div>
+                    <div class="header-brand">RiverWatch</div>
+                  </div>
+                </div>
+                <div id="headerSyncRow" class="header-sync-row">Last Sync 2026.08.23 15:19 · <span class="header-online">ONLINE</span></div>
+                <button id="headerRetry" class="header-retry" type="button" title="Retry / Refresh"><span id="headerRetryGlyph" class="header-retry-glyph">↻</span></button>
+              </div>
+            </div>
+            <i class="guide center"></i><i class="guide water"></i><i class="guide safe"></i>
+          </div>
+          <div id="introStage" class="intro-stage">
+            <div id="introScene" class="intro-scene">
+              <img class="intro-rear" src="icons/intro-wave-rear.png" alt="">
+              <img class="intro-boat" src="icons/intro-boat-koru.png" alt="">
+              <img class="intro-front" src="icons/intro-wave-front.png" alt="">
+              <img class="intro-birds" src="icons/intro-seagulls.png" alt="">
+            </div>
+            <div id="introCopy" class="intro-copy">
+              <div class="intro-lockup"><img src="icons/koru-mark.svg" alt=""><span class="intro-title">RiverWatch</span></div>
+              <div class="intro-vessel">RV Koru</div><div class="intro-version">v1.1</div>
+              <div class="intro-motto"><p>Observe the River.</p><p>Adapt the Boat.</p><p>Continue the Voyage.</p></div>
+              <div class="intro-enter">ENTER THE VOYAGE</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>DISPLAY WIDTH</h2>
+        <div class="row" id="widthBtns"></div>
+        <div class="hint">360 / 375 / 390 / 412 px 또는 현재 DEVICE CSS width로 Preview를 전환합니다.</div>
+      </div>
+
+      <div class="section">
+        <h2>STATE · BOAT + FRONT WAVE ASSET</h2>
+        <div class="statebar" id="stateBtns"></div>
+        <div id="assetName" class="statusline"></div><div id="waveAssetName" class="statusline"></div><div class="statusline">COMMON REAR → Rear_Wave_Common.png</div>
+      </div>
+
+      <div class="section"><h2>TREND · SKY ASSET</h2><div class="statebar" id="trendBtns"></div><div id="trendAssetName" class="statusline"></div></div>
+      <div class="section"><div class="scope">STATE controls Boat + Front Wave. TREND is independent and composed from reusable effect layers. STRONG_DOWN = Dark Cloud + Rain + Lightning / DOWN = Dark Cloud + Rain / STABLE = Dark Cloud / UP = Cloud / STRONG_UP = Cloud + Birds.</div></div>
+    </section>
+
+    <section class="controls">
+      <div class="control-tabs" id="controlTabs">
+        <button class="tab-btn active" type="button" data-tab="boat">BOAT</button>
+        <button class="tab-btn" type="button" data-tab="front">FRONT WAVE</button>
+        <button class="tab-btn" type="button" data-tab="rear">REAR WAVE</button>
+        <button class="tab-btn" type="button" data-tab="trend">TREND</button>
+        <button class="tab-btn" type="button" data-tab="ui">COMMON UI</button>
+        <button class="tab-btn" type="button" data-tab="intro">INTRO</button>
+        <button class="tab-btn" type="button" data-tab="config">CONFIG</button>
+      </div>
+
+      <div class="tab-panel active" data-panel="boat">
+        <div class="section"><h2>BOAT · PLACEMENT</h2><div class="grid">
+          <div class="field"><label>X px</label><input id="x" type="number" step="1"></div>
+          <div class="field"><label>Y px</label><input id="y" type="number" step="1"></div>
+          <div class="field"><label>SCALE</label><input id="scale" type="number" step="0.01" min="0.05" max="3"></div>
+          <div class="field"><label>Z-INDEX</label><input id="zIndex" type="number" step="1" min="-100" max="1000"></div>
+        </div></div>
+        <div class="section"><h2>BOAT · BASE ANIMATION</h2><div class="grid">
+          <div class="field"><label>FLOAT ΔY px</label><input id="floatY" type="number" step="0.5" min="0" max="40"></div>
+          <div class="field"><label>DRIFT ΔX px</label><input id="driftX" type="number" step="0.5" min="0" max="40"></div>
+          <div class="field"><label>PITCH ±deg</label><input id="pitch" type="number" step="0.1" min="0" max="10"></div>
+          <div class="field"><label>DURATION s</label><input id="duration" type="number" step="0.1" min="0.5" max="30"></div>
+        </div><div class="hint">5개 STATE 공통값. Origin / Easing은 내부 고정값입니다.</div></div>
+      </div>
+
+      <div class="tab-panel" data-panel="front">
+        <div class="section"><h2>FRONT WAVE · PLACEMENT</h2><div class="grid">
+          <div class="field"><label>WAVE X px</label><input id="waveX" type="number" step="1"></div>
+          <div class="field"><label>WAVE Y px</label><input id="waveY" type="number" step="1"></div>
+          <div class="field"><label>WAVE SCALE</label><input id="waveScale" type="number" step="0.01" min="0.05" max="3"></div>
+          <div class="field"><label>WAVE Z-INDEX</label><input id="waveZIndex" type="number" step="1" min="-100" max="1000"></div>
+        </div></div>
+        <div class="section"><h2>FRONT WAVE · ANIMATION</h2><div class="grid">
+          <div class="field"><label>DRIFT ΔX px</label><input id="waveDriftX" type="number" step="0.5" min="0" max="40"></div>
+          <div class="field"><label>FLOAT ΔY px</label><input id="waveFloatY" type="number" step="0.5" min="0" max="40"></div>
+          <div class="field"><label>SCALE PULSE</label><input id="wavePulse" type="number" step="0.001" min="0" max="0.2"></div>
+          <div class="field"><label>DURATION s</label><input id="waveDuration" type="number" step="0.1" min="0.5" max="30"></div>
+        </div><div class="hint">Boat와 독립된 Front Wave 전용 애니메이션.</div></div>
+      </div>
+
+      <div class="tab-panel" data-panel="rear">
+        <div class="section"><h2>REAR WAVE · PLACEMENT</h2><div class="grid">
+          <div class="field"><label>REAR X px</label><input id="rearWaveX" type="number" step="1"></div>
+          <div class="field"><label>REAR Y px</label><input id="rearWaveY" type="number" step="1"></div>
+          <div class="field"><label>REAR SCALE</label><input id="rearWaveScale" type="number" step="0.01" min="0.05" max="3"></div>
+          <div class="field"><label>REAR Z-INDEX</label><input id="rearWaveZIndex" type="number" step="1" min="-100" max="1000"></div>
+        </div></div>
+        <div class="section"><h2>REAR WAVE · ANIMATION</h2><div class="grid">
+          <div class="field"><label>DRIFT ΔX px</label><input id="rearWaveDriftX" type="number" step="0.5" min="0" max="40"></div>
+          <div class="field"><label>FLOAT ΔY px</label><input id="rearWaveFloatY" type="number" step="0.5" min="0" max="40"></div>
+          <div class="field"><label>SCALE PULSE</label><input id="rearWavePulse" type="number" step="0.001" min="0" max="0.2"></div>
+          <div class="field"><label>DURATION s</label><input id="rearWaveDuration" type="number" step="0.1" min="0.5" max="30"></div>
+        </div><div class="hint">5개 STATE 공통 Rear Wave. Boat / Front Wave와 독립적으로 조절.</div></div>
+      </div>
+
+      <div class="tab-panel" data-panel="trend">
+        <div class="section"><h2>TREND · EFFECT LAYERS</h2><div id="trendLayerControls"></div>
+        <div class="hint">선택한 TREND에 실제 사용되는 Effect Layer만 표시합니다. 각 Layer의 위치/Scale/Z-index/Opacity/Animation은 독립 저장됩니다. X는 Header 오른쪽 끝 기준 inset입니다(+값 = 왼쪽으로 이동).</div></div>
+      </div>
+
+      <div class="tab-panel" data-panel="ui">
+        <div class="section"><h2>HEADER COMMON UI · GROUP</h2><div class="grid">
+          <div class="field"><label>UI X px</label><input id="uiX" type="number" step="1"></div>
+          <div class="field"><label>UI Y px</label><input id="uiY" type="number" step="1"></div>
+          <div class="field"><label>UI SCALE</label><input id="uiScale" type="number" step="0.01" min="0.5" max="2"></div>
+          <div class="field"><label>UI Z-INDEX</label><input id="uiZIndex" type="number" step="1" min="-100" max="1000"></div>
+        </div><div class="hint">Koru Symbol + RV Koru/RiverWatch + Last Sync/ONLINE + Retry를 하나의 공통 UI Layer로 관리합니다.</div></div>
+        <div class="section"><h2>SYMBOL / BRAND</h2><div class="grid">
+          <div class="field"><label>SYMBOL X px</label><input id="symbolX" type="number" step="1"></div>
+          <div class="field"><label>SYMBOL Y px</label><input id="symbolY" type="number" step="1"></div>
+          <div class="field"><label>SYMBOL SIZE px</label><input id="symbolSize" type="number" step="1" min="10" max="100"></div>
+          <div class="field"><label>BRAND X px</label><input id="brandX" type="number" step="1"></div>
+        </div></div>
+        <div class="section"><h2>SYNC / ONLINE / RETRY</h2><div class="grid">
+          <div class="field"><label>SYNC X px</label><input id="syncX" type="number" step="1"></div>
+          <div class="field"><label>SYNC Y px</label><input id="syncY" type="number" step="1"></div>
+          <div class="field"><label>RETRY X px</label><input id="retryX" type="number" step="1"></div>
+          <div class="field"><label>RETRY Y px</label><input id="retryY" type="number" step="1"></div>
+        </div><div class="ui-preview-note">RETRY X/Y는 Common UI 그룹 기준 독립 좌표입니다. Retry 회전 애니메이션은 아이콘 내부에만 적용되어 위치값을 덮어쓰지 않습니다. Last Sync와 ONLINE은 Mock 값입니다.</div></div>
+      </div>
+
+      <div class="tab-panel" data-panel="intro">
+        <div class="section"><h2>INTRO · SCENE</h2><div class="grid">
+          <div class="field"><label>SCENE Y %</label><input id="introSceneY" type="number" step="1" min="10" max="70"></div>
+          <div class="field"><label>SCENE SCALE</label><input id="introSceneScale" type="number" step="0.01" min="0.3" max="2"></div>
+          <div class="field"><label>SCENE DURATION s</label><input id="introSceneDuration" type="number" step="0.1" min="0.2" max="10"></div>
+          <div class="field"><label>COPY TOP %</label><input id="introCopyTop" type="number" step="1" min="30" max="85"></div>
+        </div></div>
+        <div class="section"><h2>INTRO · COPY / MOTION</h2><div class="grid">
+          <div class="field"><label>COPY SCALE</label><input id="introCopyScale" type="number" step="0.01" min="0.5" max="1.5"></div>
+          <div class="field"><label>COPY DELAY s</label><input id="introCopyDelay" type="number" step="0.05" min="0" max="5"></div>
+          <div class="field"><label>COPY DURATION s</label><input id="introCopyDuration" type="number" step="0.1" min="0.2" max="10"></div>
+          <div class="field"><label>INTRO HEIGHT px</label><input id="introHeight" type="number" step="10" min="360" max="800"></div>
+        </div><div class="hint">기존 Intro 자산/문구를 재사용하는 테스트 탭입니다. INTRO 탭 선택 시 Header Preview 대신 Intro Preview가 표시됩니다. RESTART로 등장 애니메이션을 반복 확인합니다.</div></div>
+      </div>
+
+      <div class="tab-panel" data-panel="config">
+        <div class="section"><h2>CONFIG MEMORY</h2>
+          <div id="saveStatus" class="statusline"></div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn" id="saveBtn" type="button">SAVE</button>
+            <button class="btn" id="copyBtn" type="button">COPY CONFIG</button>
+            <button class="btn" id="downloadConfigBtn" type="button">DOWNLOAD CONFIG.JS</button>
+            <button class="btn" id="resetBtn" type="button">RESET</button>
+          </div>
+          <div class="hint">값 변경 시 이 브라우저에 자동 저장됩니다. COPY CONFIG / DOWNLOAD CONFIG.JS는 본 페이지가 직접 읽는 mobile-header-config.js 형식으로 출력합니다. PC와 모바일 저장값은 서로 독립적입니다.</div>
+        </div>
+        <div class="section"><h2>CURRENT CONFIG</h2><div id="readout" class="readout"></div></div>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+const STATES=['TAILWIND','CALM','HEADWIND','ROUGH','STORM'];
+const ASSETS={
+ TAILWIND:'assets/scene-header/boats/Boat_tailwind_1254_1254_Cyan.png',
+ CALM:'assets/scene-header/boats/Boat_calm_1254_1254_Cyan.png',
+ HEADWIND:'assets/scene-header/boats/Boat_headwind_1254_1254_Cyan.png',
+ ROUGH:'assets/scene-header/boats/Boat_rough_1254_1254_Cyan.png',
+ STORM:'assets/scene-header/boats/Boat_storm_1254_1254_Cyan.png'
+};
+const INTERNAL={originX:50,originY:82,easing:'ease-in-out',baseWidthRatio:0.37,baseRot:0,waveBaseWidthRatio:1.0,rearWaveBaseWidthRatio:1.0};
+const DEFAULT_COMMON={x:80,y:12,scale:0.55,zIndex:30,floatY:10,driftX:5,pitch:2,duration:3,waveX:80,waveY:35,waveScale:1,waveZIndex:40,waveDriftX:15,waveFloatY:2,wavePulse:0.01,waveDuration:5,rearWaveX:0,rearWaveY:3,rearWaveScale:1.6,rearWaveZIndex:20,rearWaveDriftX:8,rearWaveFloatY:1,rearWavePulse:0.005,rearWaveDuration:7,uiX:0,uiY:6,uiScale:1,uiZIndex:60,symbolX:9,symbolY:4,symbolSize:38,brandX:7,syncX:13,syncY:48,retryX:172,retryY:46};
+const STORAGE_KEY='riverwatch.sceneLab.sceneCommon.v5_4';
+const TREND_STORAGE_KEY='riverwatch.sceneLab.trendLayers.v6_0';
+const TRENDS=['STRONG_DOWN','DOWN','STABLE','UP','STRONG_UP'];
+const TREND_LAYER_ASSETS={darkCloud:'assets/scene-header/trends/Trend_DarkCloud.png',rain:'assets/scene-header/trends/Trend_Rain.png',lightning:'assets/scene-header/trends/Trend_Lightning.png',cloud:'assets/scene-header/trends/Trend_Cloud.png',birds:'assets/scene-header/trends/Trend_Birds.png'};
+const TREND_COMPOSITION={STRONG_DOWN:['darkCloud','rain','lightning'],DOWN:['darkCloud','rain'],STABLE:['darkCloud'],UP:['cloud'],STRONG_UP:['cloud','birds']};
+const TREND_LAYER_LABELS={darkCloud:'DARK CLOUD',rain:'RAIN',lightning:'LIGHTNING',cloud:'CLOUD',birds:'BIRDS'};
+const TREND_LAYER_DEFAULTS={
+ darkCloud:{x:-4,y:-1,scale:0.55,zIndex:5,opacity:0.55,duration:8,driftX:4,floatY:1},
+ rain:{x:0,y:0,scale:0.8,zIndex:49,opacity:0.55,duration:5,driftX:2,floatY:10},
+ lightning:{x:0,y:0,scale:0.55,zIndex:50,opacity:0.75,duration:1,driftX:0,floatY:0},
+ cloud:{x:-5,y:-1,scale:0.45,zIndex:5,opacity:0.55,duration:10,driftX:5,floatY:1},
+ birds:{x:100,y:0,scale:0.2,zIndex:50,opacity:0.8,duration:3,driftX:20,floatY:5}
+};
+const DEFAULT_INTRO={sceneY:36,sceneScale:1,sceneDuration:2.2,copyTop:58,copyScale:1,copyDelay:0.55,copyDuration:1.8,height:520};
+const INTRO_STORAGE_KEY='riverwatch.sceneLab.intro.v1';
+const app={state:'CALM',trend:'STRONG_DOWN',width:390,paused:false,forceMotion:true,previewMode:'header',common:{...DEFAULT_COMMON},trendLayers:Object.fromEntries(Object.entries(TREND_LAYER_DEFAULTS).map(([k,v])=>[k,{...v}])),intro:{...DEFAULT_INTRO}};
+const $=s=>document.querySelector(s);
+function makeButtons(el,items,type){el.innerHTML=items.map(v=>`<button class="btn" type="button" data-${type}="${v}">${v}</button>`).join('')}
+makeButtons($('#stateBtns'),STATES,'state');
+makeButtons($('#trendBtns'),TRENDS,'trend');
+makeButtons($('#widthBtns'),['360','375','390','412','DEVICE'],'width');
+const WAVE_ASSETS={HEADWIND:'assets/scene-header/front-waves/Front_Wave_Headwind.png',ROUGH:'assets/scene-header/front-waves/Front_Wave_Rough.png',STORM:'assets/scene-header/front-waves/Front_Wave_Storm.png',TAILWIND:'assets/scene-header/front-waves/Front_Wave_Tailwind.png',CALM:'assets/scene-header/front-waves/Front_Wave_Calm.png'};
+const fields=['x','y','scale','zIndex','floatY','driftX','pitch','duration','waveX','waveY','waveScale','waveZIndex','waveDriftX','waveFloatY','wavePulse','waveDuration','rearWaveX','rearWaveY','rearWaveScale','rearWaveZIndex','rearWaveDriftX','rearWaveFloatY','rearWavePulse','rearWaveDuration','uiX','uiY','uiScale','uiZIndex','symbolX','symbolY','symbolSize','brandX','syncX','syncY','retryX','retryY'];
+function clampNum(v,min,max,fallback){v=Number(v);if(!Number.isFinite(v))return fallback;return Math.min(max,Math.max(min,v))}
+function active(){document.querySelectorAll('[data-state]').forEach(b=>b.classList.toggle('active',b.dataset.state===app.state));document.querySelectorAll('[data-trend]').forEach(b=>b.classList.toggle('active',b.dataset.trend===app.trend));document.querySelectorAll('[data-width]').forEach(b=>b.classList.toggle('active',b.dataset.width===String(app.width)||(b.dataset.width==='DEVICE'&&app.width==='DEVICE')))}
+function setBoatAsset(animate=true){const img=$('#boatImg');const src=ASSETS[app.state];if(img.getAttribute('src')===src)return;img.classList.remove('swap');img.src=src;if(animate){void img.offsetWidth;img.classList.add('swap')}$('#assetName').textContent=`${app.state} → ${src.split('/').pop()}`}
+function setWaveAsset(animate=true){const img=$('#waveImg');const src=WAVE_ASSETS[app.state];if(img.getAttribute('src')===src)return;img.classList.remove('swap');img.src=src;if(animate){void img.offsetWidth;img.classList.add('swap')}$('#waveAssetName').textContent=`${app.state} → ${src.split('/').pop()}`}
+function saveCommon(show=true){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(app.common));if(show){$('#saveStatus').textContent='Saved to this browser';$('#saveStatus').classList.add('saved')}}catch(e){$('#saveStatus').textContent='Save unavailable in this browser';$('#saveStatus').classList.remove('saved')}}
+function loadCommon(){try{const raw=localStorage.getItem(STORAGE_KEY);if(!raw)return;const data=JSON.parse(raw);for(const k of fields){if(Object.prototype.hasOwnProperty.call(data,k))app.common[k]=data[k]}$('#saveStatus').textContent='Restored saved config';$('#saveStatus').classList.add('saved')}catch(e){}}
+function clearCommon(){try{localStorage.removeItem(STORAGE_KEY);localStorage.removeItem(TREND_STORAGE_KEY)}catch(e){}}
+function saveTrendConfigs(){try{localStorage.setItem(TREND_STORAGE_KEY,JSON.stringify(app.trendLayers))}catch(e){}}
+function loadTrendConfigs(){try{const raw=localStorage.getItem(TREND_STORAGE_KEY);if(!raw)return;const data=JSON.parse(raw);for(const k of Object.keys(TREND_LAYER_DEFAULTS)){if(data[k])app.trendLayers[k]={...TREND_LAYER_DEFAULTS[k],...data[k]}}}catch(e){}}
+function trendAnimationFields(k){
+ if(k==='lightning')return [['duration','PULSE DURATION s']];
+ if(k==='rain')return [['driftX','DRIFT ΔX px'],['floatY','FALL ΔY px'],['duration','FALL DURATION s']];
+ if(k==='darkCloud'||k==='cloud')return [['driftX','DRIFT ΔX px'],['floatY','FLOAT ΔY px'],['duration','DRIFT DURATION s']];
+ return [['driftX','DRIFT ΔX px'],['floatY','BOB ΔY px'],['duration','FLIGHT DURATION s']];
+}
+function syncTrendFields(){
+ const root=$('#trendLayerControls'); root.innerHTML='';
+ for(const k of TREND_COMPOSITION[app.trend]){const c=app.trendLayers[k];const card=document.createElement('div');card.className='section';
+  const anim=trendAnimationFields(k).map(([key,label])=>`<div class="field"><label>${label}</label><input data-trend-layer="${k}" data-trend-key="${key}" type="number" step="0.1" value="${c[key]}"></div>`).join('');
+  card.innerHTML=`<h2>${TREND_LAYER_LABELS[k]} · PLACEMENT</h2><div class="grid"><div class="field"><label>RIGHT OFFSET X px</label><input data-trend-layer="${k}" data-trend-key="x" type="number" step="1" value="${c.x}"></div><div class="field"><label>Y px</label><input data-trend-layer="${k}" data-trend-key="y" type="number" step="1" value="${c.y}"></div><div class="field"><label>SCALE</label><input data-trend-layer="${k}" data-trend-key="scale" type="number" step="0.01" value="${c.scale}"></div><div class="field"><label>Z-INDEX</label><input data-trend-layer="${k}" data-trend-key="zIndex" type="number" step="1" value="${c.zIndex}"></div></div><h2 style="margin-top:12px">${TREND_LAYER_LABELS[k]} · ANIMATION</h2><div class="grid"><div class="field"><label>OPACITY</label><input data-trend-layer="${k}" data-trend-key="opacity" type="number" step="0.05" value="${c.opacity}"></div>${anim}</div>`;root.appendChild(card);}
+ root.querySelectorAll('[data-trend-layer]').forEach(el=>el.addEventListener('input',e=>{readTrendField(e.target.dataset.trendLayer,e.target.dataset.trendKey,e.target.value);render()}));
+}
+function readTrendField(layer,key,val){const t=app.trendLayers[layer];const limits={x:[-800,800],y:[-500,500],scale:[.02,5],zIndex:[-100,1000],opacity:[0,1],duration:[.2,30],driftX:[0,100],floatY:[0,100]};const [min,max]=limits[key];t[key]=clampNum(val,min,max,t[key]);saveTrendConfigs()}
+function applyTrendLayer(k,visible){const c=app.trendLayers[k],cap=k[0].toUpperCase()+k.slice(1),layer=$('#trend'+cap+'Layer'),placement=$('#trend'+cap+'Placement'),motion=$('#trend'+cap+'Motion'),img=$('#trend'+cap+'Img');layer.style.display=visible?'block':'none';if(!visible)return;layer.style.zIndex=String(c.zIndex);placement.style.left='auto';placement.style.right='0px';placement.style.top='0px';placement.style.transformOrigin='100% 0';placement.style.transform=`translate3d(${-c.x}px,${c.y}px,0) scale(${c.scale})`;img.style.opacity=String(c.opacity);motion.style.animation='none';}
+function animationCss(){const c=app.common;return `@keyframes boatFloat{0%{transform:translate(${-c.driftX}px,0) rotate(${-c.pitch}deg)}50%{transform:translate(0,${-c.floatY}px) rotate(0deg)}100%{transform:translate(${c.driftX}px,0) rotate(${c.pitch}deg)}} @keyframes waveMove{0%{transform:translate(${-c.waveDriftX}px,0) scale(1)}50%{transform:translate(0,${-c.waveFloatY}px) scale(${1+c.wavePulse})}100%{transform:translate(${c.waveDriftX}px,0) scale(1)}} @keyframes rearWaveMove{0%{transform:translate(${-c.rearWaveDriftX}px,0) scale(1)}50%{transform:translate(0,${-c.rearWaveFloatY}px) scale(${1+c.rearWavePulse})}100%{transform:translate(${c.rearWaveDriftX}px,0) scale(1)}} @keyframes lightningPulse{0%,100%{opacity:.70;filter:brightness(.92)}18%{opacity:1;filter:brightness(1.25) drop-shadow(0 0 8px rgba(120,220,255,.45))}27%{opacity:.76;filter:brightness(.96)}38%{opacity:1;filter:brightness(1.12)}58%{opacity:.82;filter:brightness(1)}} @keyframes rainFall{0%{transform:translate3d(var(--dxn),var(--dyn),0)}100%{transform:translate3d(var(--dxp),var(--dyp),0)}} @keyframes skyDrift{0%{transform:translate3d(var(--dxn),0,0)}50%{transform:translate3d(0,var(--dyn),0)}100%{transform:translate3d(var(--dxp),0,0)}} @keyframes birdsFly{0%{transform:translate3d(var(--dxn),0,0)}50%{transform:translate3d(0,var(--dyn),0)}100%{transform:translate3d(var(--dxp),0,0)}}`}
+function loadIntro(){try{const raw=localStorage.getItem(INTRO_STORAGE_KEY);if(raw)app.intro={...DEFAULT_INTRO,...JSON.parse(raw)}}catch(e){}}
+function saveIntro(){try{localStorage.setItem(INTRO_STORAGE_KEY,JSON.stringify(app.intro))}catch(e){}}
+function renderIntro(){const i=app.intro,st=$('#introStage'),scene=$('#introScene'),copy=$('#introCopy');st.style.height=i.height+'px';scene.style.top=i.sceneY+'%';scene.style.transform=`translate(-50%,-50%) scale(${i.sceneScale})`;copy.style.top=i.copyTop+'%';copy.style.setProperty('--copy-scale',i.copyScale);copy.style.transform=`translateX(-50%) scale(${i.copyScale})`;st.style.setProperty('--intro-scene-duration',i.sceneDuration+'s');st.style.setProperty('--intro-copy-delay',i.copyDelay+'s');st.style.setProperty('--intro-copy-duration',i.copyDuration+'s');}
+function restartIntro(){const st=$('#introStage');st.classList.remove('play');void st.offsetWidth;if(!app.paused)st.classList.add('play')}
+function setPreviewMode(mode){app.previewMode=mode;$('#stage').classList.toggle('hidden',mode==='intro');$('#introStage').classList.toggle('active',mode==='intro');if(mode==='intro'){renderIntro();restartIntro()}}
+
+function buildProductionConfig(){
+ const c=app.common;
+ const layers=Object.fromEntries(Object.entries(app.trendLayers).map(([k,v])=>[k,{...v}]));
+ return {
+  version:1,
+  header:{height:140},
+  boat:{
+   x:c.x,y:c.y,scale:c.scale,zIndex:c.zIndex,baseWidthRatio:INTERNAL.baseWidthRatio,
+   originX:INTERNAL.originX,originY:INTERNAL.originY,
+   animation:{floatY:c.floatY,driftX:c.driftX,pitch:c.pitch,duration:c.duration,easing:INTERNAL.easing}
+  },
+  frontWave:{
+   x:c.waveX,y:c.waveY,scale:c.waveScale,zIndex:c.waveZIndex,baseWidthRatio:INTERNAL.waveBaseWidthRatio,
+   animation:{driftX:c.waveDriftX,floatY:c.waveFloatY,scalePulse:c.wavePulse,duration:c.waveDuration,easing:INTERNAL.easing}
+  },
+  rearWave:{
+   x:c.rearWaveX,y:c.rearWaveY,scale:c.rearWaveScale,zIndex:c.rearWaveZIndex,baseWidthRatio:INTERNAL.rearWaveBaseWidthRatio,
+   animation:{driftX:c.rearWaveDriftX,floatY:c.rearWaveFloatY,scalePulse:c.rearWavePulse,duration:c.rearWaveDuration,easing:INTERNAL.easing}
+  },
+  commonUI:{
+   x:c.uiX,y:c.uiY,scale:c.uiScale,zIndex:c.uiZIndex,
+   symbol:{x:c.symbolX,y:c.symbolY,size:c.symbolSize},
+   brand:{x:c.brandX},sync:{x:c.syncX,y:c.syncY},retry:{x:c.retryX,y:c.retryY}
+  },
+  trend:{
+   composition:JSON.parse(JSON.stringify(TREND_COMPOSITION)),
+   layers
+  }
+ };
+}
+function productionConfigJs(){
+ return `/* RiverWatch Mobile Header Config\n   Exported from Scene-Lab. Replace js/mobile-header-config.js in the main page. */\nwindow.RIVERWATCH_MOBILE_HEADER_CONFIG = ${JSON.stringify(buildProductionConfig(),null,2)};\n`;
+}
+function refreshConfigReadout(){
+ const readout=$('#readout');
+ if(readout) readout.textContent=productionConfigJs();
+}
+function downloadProductionConfig(){
+ const blob=new Blob([productionConfigJs()],{type:'text/javascript;charset=utf-8'});
+ const url=URL.createObjectURL(blob);
+ const a=document.createElement('a');a.href=url;a.download='mobile-header-config.js';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),500);
+}
+
+function render(){const c=app.common;const s=$('#stage'),img=$('#boatImg'),layer=$('#boatLayer'),placement=$('#boatPlacement'),motion=$('#boatMotion'),waveImg=$('#waveImg'),waveLayer=$('#waveLayer'),wavePlacement=$('#wavePlacement'),waveMotion=$('#waveMotion'),rearWaveImg=$('#rearWaveImg'),rearWaveLayer=$('#rearWaveLayer'),rearWavePlacement=$('#rearWavePlacement'),rearWaveMotion=$('#rearWaveMotion'),commonUiLayer=$('#commonUiLayer'),commonUiPlacement=$('#commonUiPlacement'),headerSymbol=$('#headerSymbol'),headerBrandCopy=$('#headerBrandCopy'),headerSyncRow=$('#headerSyncRow'),headerRetry=$('#headerRetry');const requestedW=app.width==='DEVICE'?Math.min(innerWidth,640):app.width;s.parentElement.style.width=requestedW+'px';const rect=s.getBoundingClientRect(),stageW=rect.width,stageH=rect.height,baseBoatW=stageW*INTERNAL.baseWidthRatio,renderedBoatW=baseBoatW*c.scale,baseWaveW=stageW*INTERNAL.waveBaseWidthRatio,renderedWaveW=baseWaveW*c.waveScale,baseRearWaveW=stageW*INTERNAL.rearWaveBaseWidthRatio,renderedRearWaveW=baseRearWaveW*c.rearWaveScale;$('#stageSize').textContent=`${Math.round(stageW)} × ${Math.round(stageH)} CSS px · BOAT ${Math.round(renderedBoatW)} px · FRONT ${Math.round(renderedWaveW)} px · REAR ${Math.round(renderedRearWaveW)} px`;img.style.width=baseBoatW+'px';layer.style.zIndex=String(c.zIndex);placement.style.transform=`translate(calc(-50% + ${c.x}px),calc(-50% + ${c.y}px)) scale(${c.scale}) rotate(${INTERNAL.baseRot}deg)`;motion.style.transformOrigin=`${INTERNAL.originX}% ${INTERNAL.originY}%`;waveImg.style.width=baseWaveW+'px';waveLayer.style.zIndex=String(c.waveZIndex);wavePlacement.style.transform=`translate(calc(-50% + ${c.waveX}px),calc(-50% + ${c.waveY}px)) scale(${c.waveScale})`;rearWaveImg.style.width=baseRearWaveW+'px';rearWaveLayer.style.zIndex=String(c.rearWaveZIndex);rearWavePlacement.style.transform=`translate(calc(-50% + ${c.rearWaveX}px),calc(-50% + ${c.rearWaveY}px)) scale(${c.rearWaveScale})`;commonUiLayer.style.zIndex=String(c.uiZIndex);commonUiPlacement.style.transform=`translate(${c.uiX}px,${c.uiY}px) scale(${c.uiScale})`;headerSymbol.style.width=c.symbolSize+'px';headerSymbol.style.height=c.symbolSize+'px';headerSymbol.style.transform=`translate(${c.symbolX}px,${c.symbolY}px)`;headerBrandCopy.style.transform=`translateX(${c.brandX}px)`;headerSyncRow.style.left=c.syncX+'px';headerSyncRow.style.top=c.syncY+'px';headerRetry.style.transform=`translate(${c.retryX}px,${c.retryY}px)`;
+ const activeLayers=TREND_COMPOSITION[app.trend];for(const k of Object.keys(TREND_LAYER_DEFAULTS))applyTrendLayer(k,activeLayers.includes(k));$('#trendAssetName').textContent=`${app.trend} → ${activeLayers.map(k=>TREND_LAYER_LABELS[k]).join(' + ')}`;
+ let st=$('#boatMotionStyle');if(!st){st=document.createElement('style');st.id='boatMotionStyle';document.head.appendChild(st)}st.textContent=animationCss();motion.style.animation=waveMotion.style.animation=rearWaveMotion.style.animation='none';const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;if(!app.paused&&(app.forceMotion||!reduced)){void motion.offsetWidth;motion.style.animation=`boatFloat ${c.duration}s ${INTERNAL.easing} infinite alternate`;waveMotion.style.animation=`waveMove ${c.waveDuration}s ${INTERNAL.easing} infinite alternate`;rearWaveMotion.style.animation=`rearWaveMove ${c.rearWaveDuration}s ${INTERNAL.easing} infinite alternate`;for(const k of activeLayers){const cfg=app.trendLayers[k],cap=k[0].toUpperCase()+k.slice(1),m=$('#trend'+cap+'Motion');m.style.setProperty('--dxn',`${-cfg.driftX}px`);m.style.setProperty('--dxp',`${cfg.driftX}px`);m.style.setProperty('--dyn',`${-cfg.floatY}px`);m.style.setProperty('--dyp',`${cfg.floatY}px`);void m.offsetWidth;if(k==='lightning')m.style.animation=`lightningPulse ${cfg.duration}s ease-in-out infinite`;else if(k==='rain')m.style.animation=`rainFall ${cfg.duration}s linear infinite`;else if(k==='birds')m.style.animation=`birdsFly ${cfg.duration}s ease-in-out infinite alternate`;else m.style.animation=`skyDrift ${cfg.duration}s ease-in-out infinite alternate`;}}
+ refreshConfigReadout();active()}
+function syncFields(){fields.forEach(id=>{$('#'+id).value=app.common[id]});render()}
+function readField(id,val){const c=app.common;const limits={x:[-300,300],y:[-300,300],scale:[.05,3],zIndex:[-100,1000],floatY:[0,40],driftX:[0,40],pitch:[0,10],duration:[.5,30],waveX:[-500,500],waveY:[-300,300],waveScale:[.05,3],waveZIndex:[-100,1000],waveDriftX:[0,40],waveFloatY:[0,40],wavePulse:[0,.2],waveDuration:[.5,30],rearWaveX:[-500,500],rearWaveY:[-300,300],rearWaveScale:[.05,3],rearWaveZIndex:[-100,1000],rearWaveDriftX:[0,40],rearWaveFloatY:[0,40],rearWavePulse:[0,.2],rearWaveDuration:[.5,30],uiX:[-500,500],uiY:[-300,300],uiScale:[.5,2],uiZIndex:[-100,1000],symbolX:[-200,200],symbolY:[-200,200],symbolSize:[10,100],brandX:[-200,200],syncX:[-300,500],syncY:[-300,300],retryX:[-300,500],retryY:[-300,300]};const [min,max]=limits[id];c[id]=clampNum(val,min,max,c[id])}
+document.querySelectorAll('[data-tab]').forEach(btn=>btn.addEventListener('click',()=>{const tab=btn.dataset.tab;document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));document.querySelectorAll('[data-panel]').forEach(p=>p.classList.toggle('active',p.dataset.panel===tab));setPreviewMode(tab==='intro'?'intro':'header');}));
+$('#headerRetry').addEventListener('click',()=>{const g=$('#headerRetryGlyph');g.animate([{transform:'rotate(0deg)'},{transform:'rotate(360deg)'}],{duration:450,easing:'ease-out'});});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.state){app.state=b.dataset.state;setBoatAsset(true);setWaveAsset(true);render()}if(b.dataset.trend){app.trend=b.dataset.trend;syncTrendFields();render()}if(b.dataset.width){app.width=b.dataset.width==='DEVICE'?'DEVICE':Number(b.dataset.width);render()}});
+fields.forEach(id=>$('#'+id).addEventListener('input',e=>{readField(id,e.target.value);saveCommon(false);render()}));
+$('#guideBtn').addEventListener('click',()=>$('#stage').classList.toggle('guides-on'));
+$('#pauseBtn').addEventListener('click',()=>{app.paused=!app.paused;$('#pauseBtn').textContent=app.paused?'PLAY':'PAUSE';render()});
+$('#restartBtn').addEventListener('click',()=>{if(app.previewMode==='intro'){restartIntro();return}const motion=$('#boatMotion');motion.style.animation='none';void motion.offsetWidth;render()});
+$('#forceMotionBtn').addEventListener('click',()=>{app.forceMotion=!app.forceMotion;$('#forceMotionBtn').classList.toggle('active',app.forceMotion);$('#forceMotionBtn').textContent=app.forceMotion?'FORCE MOTION':'SYSTEM MOTION';render()});
+['introSceneY','introSceneScale','introSceneDuration','introCopyTop','introCopyScale','introCopyDelay','introCopyDuration','introHeight'].forEach(id=>{const el=$('#'+id);el.addEventListener('input',()=>{const map={introSceneY:'sceneY',introSceneScale:'sceneScale',introSceneDuration:'sceneDuration',introCopyTop:'copyTop',introCopyScale:'copyScale',introCopyDelay:'copyDelay',introCopyDuration:'copyDuration',introHeight:'height'};app.intro[map[id]]=Number(el.value);saveIntro();renderIntro();restartIntro()})});
+function syncIntroFields(){const i=app.intro;$('#introSceneY').value=i.sceneY;$('#introSceneScale').value=i.sceneScale;$('#introSceneDuration').value=i.sceneDuration;$('#introCopyTop').value=i.copyTop;$('#introCopyScale').value=i.copyScale;$('#introCopyDelay').value=i.copyDelay;$('#introCopyDuration').value=i.copyDuration;$('#introHeight').value=i.height;renderIntro()}
+$('#saveBtn').addEventListener('click',()=>saveCommon(true));
+$('#downloadConfigBtn').addEventListener('click',downloadProductionConfig);
+$('#resetBtn').addEventListener('click',()=>{clearCommon();app.common={...DEFAULT_COMMON};app.trendLayers=Object.fromEntries(Object.entries(TREND_LAYER_DEFAULTS).map(([k,v])=>[k,{...v}]));app.intro={...DEFAULT_INTRO};try{localStorage.removeItem(INTRO_STORAGE_KEY)}catch(e){}syncTrendFields();syncIntroFields();$('#saveStatus').textContent='Reset to defaults';$('#saveStatus').classList.remove('saved');syncFields();saveCommon(false)});
+$('#copyBtn').addEventListener('click',async()=>{const text=productionConfigJs();try{await navigator.clipboard.writeText(text);$('#copyBtn').textContent='COPIED';setTimeout(()=>$('#copyBtn').textContent='COPY CONFIG',900)}catch{const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');$('#copyBtn').textContent='COPIED'}catch{$('#copyBtn').textContent='COPY FAILED'}ta.remove();setTimeout(()=>$('#copyBtn').textContent='COPY CONFIG',1200)}});
+function meta(){const dpr=window.devicePixelRatio||1;const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;$('#deviceMeta').textContent=`viewport ${innerWidth}×${innerHeight} · DPR ${dpr} · reduced-motion ${reduced?'ON':'OFF'}`;render()}
+addEventListener('resize',meta);
+Object.values(ASSETS).forEach(src=>{const p=new Image();p.src=src});Object.values(WAVE_ASSETS).forEach(src=>{const p=new Image();p.src=src});
+loadCommon();loadTrendConfigs();loadIntro();setBoatAsset(false);setWaveAsset(false);syncTrendFields();syncIntroFields();syncFields();meta();
+</script>
+</body>
+</html>

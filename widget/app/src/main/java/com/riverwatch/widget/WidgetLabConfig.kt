@@ -1,0 +1,42 @@
+package com.riverwatch.widget
+
+import java.util.Locale
+
+object WidgetLabConfig {
+    const val SNAPSHOT_URL = "https://script.google.com/macros/s/AKfycbzti_EgjTcAEzb-hWRStcuwXGo4Z48pRhLg9zJMF15HLN-tOA2RaKLeECS2OJvpcl3hHA/exec"
+
+    fun dDayDisplay(days: Int?): String = when {
+        days == null -> "D-—"
+        days > 0 -> "D-${String.format(Locale.US, "%,d", days)}"
+        days == 0 -> "D-DAY"
+        else -> "D+${String.format(Locale.US, "%,d", -days)}"
+    }
+
+    /**
+     * Apps Script dailyTrendPct 값을 그대로 사용하되 위젯에서는 항상 소수점 1자리.
+     * 양수에는 + 부호를 붙이고 0은 0.0으로 표시한다.
+     */
+    fun dailyTrendDisplay(value: Double?): String = when {
+        value == null || !value.isFinite() -> "—"
+        value > 0.0 -> String.format(Locale.US, "+%.1f", value)
+        else -> String.format(Locale.US, "%.1f", value)
+    }
+
+    fun etaDateDisplay(etaDate: String?): String {
+        val raw = etaDate?.trim().orEmpty()
+        return if (raw.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+            raw.replace('-', '.')
+        } else if (raw.isBlank()) {
+            "—"
+        } else {
+            raw
+        }
+    }
+
+    fun etaFooterGapDisplay(days: Int?): String = when {
+        days == null -> "(—)"
+        days > 0 -> "(+${String.format(Locale.US, "%,d", days)}d)"
+        days < 0 -> "(${String.format(Locale.US, "%,d", days)}d)"
+        else -> "(0d)"
+    }
+}
