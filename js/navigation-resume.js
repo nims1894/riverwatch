@@ -3,6 +3,13 @@
   const pages = ['dashboardPage','boatyardPage','logbookPage'];
   const key = 'riverwatch.resume.v1.' + location.pathname.replace(/index\.html$/, '');
   const maxAge = 30 * 60 * 1000;
+  const launchUrl = new URL(location.href);
+  const widgetEntry = launchUrl.searchParams.get('entry') === 'widget';
+  if (widgetEntry) {
+    launchUrl.searchParams.delete('entry');
+    try { history.replaceState(history.state, '', launchUrl.href); } catch {}
+    document.body.dataset.rwWidgetEntry = 'true';
+  }
   let wanted = null, eligible = false, current = null, work = null;
   try {
     const saved = JSON.parse(localStorage.getItem(key) || 'null');
@@ -22,7 +29,10 @@
   // If a browser restores a particular history entry, respect that entry.
   if (wanted) wanted = historyPage(history.state) || wanted;
   if (wanted) document.body.dataset.rwResuming = 'true';
-  const endResume = () => { delete document.body.dataset.rwResuming; };
+  const endResume = () => {
+    delete document.body.dataset.rwResuming;
+    delete document.body.dataset.rwWidgetEntry;
+  };
   const clear = () => {
     eligible = false; wanted = null; current = null; endResume();
     try { localStorage.removeItem(key); } catch {}
@@ -55,8 +65,12 @@
     await window.RWSecure.ready;
     if (!window.RWSecure.isActive()) {endResume();return;}
     try {
+      if (widgetEntry) document.body.dataset.rwWidgetEntry = 'true';
       await originalBoot();
-      if (riverwatchBootReady && wanted && window.RWSecure.isActive()) await showDashboard(wanted);
+      if (riverwatchBootReady && window.RWSecure.isActive()) {
+        if (widgetEntry) await showDashboard('dashboardPage');
+        else if (wanted) await showDashboard(wanted);
+      }
     } finally { endResume(); }
   };
   async function sync(force = false) {
