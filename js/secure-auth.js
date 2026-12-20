@@ -42,7 +42,7 @@
     } finally {clearTimeout(timer);}
   }
   async function logout() {
-    window.RWResume?.clear(); lock(); epoch++; activeUser=null;
+    window.RWResume?.clear(); window.RWPriceHistory?.purge(); lock(); epoch++; activeUser=null;
     try {await api.signOut(auth); location.reload();} catch {message.textContent='로그아웃 실패 · 인터넷 연결을 확인하고 다시 시도하세요.'; document.getElementById('rwRetry').hidden=false;}
   }
   async function refreshBundle(force=false) {
@@ -86,6 +86,7 @@
     ready,
     isActive,
     history:fetchPriceHistory,
+    historyCacheOwner:()=>isActive()?activeUser.uid:null,
     refresh:refreshBundle,
     async csv(key) {
       await ready;
@@ -117,8 +118,8 @@
       api=sdk; auth=api.getAuth(app.initializeApp({apiKey:'AIzaSyBOYvKDvKoQksC6m4WcH38OreZLucjp2a8',authDomain:'riverwatch-e520e.firebaseapp.com',projectId:'riverwatch-e520e',appId:'1:189106467833:web:1206d805b3eb1483dec328'},'riverwatch-secure-preview'));
       api.onAuthStateChanged(auth,async user=>{
         const generation=++epoch;
-        if(!user){window.RWResume?.clear();activeUser=null;lock();if(opened){location.reload();return;}submit.disabled=false;message.textContent='등록된 계정으로 로그인하세요.';return;}
-        if(opened&&user.uid!==activeUser?.uid){window.RWResume?.clear();lock();location.reload();return;}
+        if(!user){window.RWResume?.clear();if(opened)window.RWPriceHistory?.purge();activeUser=null;lock();if(opened){location.reload();return;}submit.disabled=false;message.textContent='등록된 계정으로 로그인하세요.';return;}
+        if(opened&&user.uid!==activeUser?.uid){window.RWResume?.clear();window.RWPriceHistory?.purge();lock();location.reload();return;}
         submit.disabled=true;message.textContent='접근 권한 및 데이터 연결 확인 중…';
         checking();
         try {

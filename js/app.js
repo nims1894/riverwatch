@@ -3502,7 +3502,7 @@
             const turns=[...new Set([was,i].filter(j=>j>=0))].map(j=>({
                 slot:grid.children[j], direction:j===was?-1:1
             })).filter(t=>t.slot);
-            const requested=next>=0?window.RWPriceHistory?.load(list[next]):null;
+            const requested=next>=0?window.RWPriceHistory?.load(list[next],()=>{if(revision===flipRevision&&root.contains(grid)&&flipped===next)renderDeckCard(next);}):null;
             const angle=(v)=>"perspective(850px) rotateY("+v+"deg)";
             const half=(entry,from,to,easing)=>{
                 const slot=entry.slot;

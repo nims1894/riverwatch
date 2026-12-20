@@ -10,7 +10,58 @@
   const accentFor = row => /^#[0-9a-f]{6}$/i.test(row?.historyAccent||"") ? row.historyAccent : colors[0];
   function cutoffFor(period,now){if(period==="ALL")return "0000-01-01";const d=new Date(now),day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-periods[period]);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,last));return dateKey(d);}
   let source = new Map(), pending = new Map(), updated = new Map(), states = new Map(), failures = new Map(), generation = 0, dialog = null;
-  const TTL = 60 * 60 * 1000, RETRY = 30 * 1000;
+  const CACHE_KEY="riverwatch.ohlc.daily.v1", RETRY=15*60*1000;
+  let ownerScope=null, hydration=null;
+  // 00:00 UTC is 09:00 KST. Prices refresh once per daily collection cycle.
+  const cycle = ms => dateKey(new Date(ms));
+  function clearDisk(){
+    try{localStorage.removeItem(CACHE_KEY);}catch{}
+  }
+  async function hydrate() {
+    if(hydration)return hydration;
+    const rev=generation;
+    hydration=(async()=>{
+      try{
+        const owner=window.RWSecure?.historyCacheOwner();
+        if(!owner||!globalThis.crypto?.subtle)return;
+        const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("riverwatch.price-history:"+owner));
+        if(generation!==rev||!window.RWSecure.isActive())return;
+        ownerScope=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+        const raw=localStorage.getItem(CACHE_KEY);
+        if(!raw)return;
+        const saved=JSON.parse(raw);
+        if(saved.version!==1||saved.owner!==ownerScope||!saved.tickers||typeof saved.tickers!=="object"){clearDisk();return;}
+        const now=Date.now();
+        for(const [ticker,item] of Object.entries(saved.tickers)){
+          if(!/^[A-Z0-9][A-Z0-9.-]{0,14}$/.test(ticker)||!item||!Array.isArray(item.rows))continue;
+          const rows=new Map();
+          for(const pair of item.rows){
+            if(!Array.isArray(pair)||pair.length!==2)continue;
+            const [date,close]=pair;
+            if(typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(close)||close<=0)continue;
+            const d=new Date(date+"T00:00:00Z");if(!Number.isFinite(+d)||dateKey(d)!==date||date>dateKey(new Date(now)))continue;
+            rows.set(date,close);
+          }
+          if(rows.size)source.set(ticker,rows);
+          if(rows.size&&Number.isFinite(item.updated)&&item.updated>0&&item.updated<=now)updated.set(ticker,item.updated);
+          if(Number.isFinite(item.failed)&&item.failed>0&&item.failed<=now)failures.set(ticker,item.failed);
+          if(Array.isArray(item.status)&&item.status[0]===ticker)states.set(ticker,item.status.slice(0,3));
+        }
+      }catch{/* Storage is optional; use the authenticated in-memory path. */}
+    })();
+    return hydration;
+  }
+  function persist() {
+    if(!ownerScope||!window.RWSecure?.isActive())return;
+    try{
+      const tickers=Object.create(null);
+      for(const ticker of new Set([...source.keys(),...failures.keys()])){
+        tickers[ticker]={rows:[...(source.get(ticker)||[])],updated:updated.get(ticker)||0,failed:failures.get(ticker)||0,status:states.get(ticker)?.slice(0,3)||null};
+      }
+      // No holdings, quantities, account UID, balances, tokens or credentials.
+      localStorage.setItem(CACHE_KEY,JSON.stringify({version:1,owner:ownerScope,tickers}));
+    }catch{/* Quota/private mode: keep the last valid cache and continue in memory. */}
+  }
   // The optional CSV contract is ticker,date,close (YYYY-MM-DD, USD closing price).
   function csvRows(text) {
     const lines = []; let row=[], field="", quoted=false;
@@ -52,11 +103,15 @@
     const change=(values.at(-1)/values[0]-1)*100;
     return {group,dates,values,components,change};
   }
-  async function load(row) {
-    const tickers=getTickers(row), now=Date.now(), rev=generation;
+  async function load(row,onCache) {
+    const tickers=getTickers(row), rev=generation;
     if(!tickers.length || !window.RWSecure?.isActive())return;
+    await hydrate();
+    if(generation!==rev||!window.RWSecure?.isActive())return;
+    if(typeof onCache==="function")onCache();
+    const now=Date.now();
     const waits=[...new Set(tickers.map(t=>pending.get(t)).filter(Boolean))];
-    const missing=tickers.filter(t=>!pending.has(t)&&(!updated.has(t)||now-updated.get(t)>=TTL)&&(!failures.has(t)||now-failures.get(t)>=RETRY));
+    const missing=tickers.filter(t=>!pending.has(t)&&(!updated.has(t)||cycle(updated.get(t))!==cycle(now))&&(!failures.has(t)||now-failures.get(t)>=RETRY));
     if(missing.length){
       const request=Promise.resolve().then(()=>window.RWSecure.history(missing)).then(result=>{
         if(generation!==rev||!window.RWSecure.isActive())return;
@@ -74,8 +129,9 @@
             failures.delete(ticker);
           }else{failures.set(ticker,received);}
         }
+        persist();
       }).catch(()=>{
-        if(generation===rev)missing.forEach(t=>failures.set(t,Date.now()));
+        if(generation===rev){missing.forEach(t=>failures.set(t,Date.now()));persist();}
       }).finally(()=>{
         if(generation===rev)missing.forEach(t=>{if(pending.get(t)===request)pending.delete(t);});
       });
@@ -196,9 +252,10 @@
     current.addEventListener("close",()=>{if(dialog===current)dialog=null;current.remove();});
     current.addEventListener("cancel",e=>{e.preventDefault();close(true);});
     current.addEventListener("click",e=>{if(e.target===current){const r=current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close(true);}});
-    current.showModal();redraw();load(row).then(()=>{if(dialog===current)redraw();});
+    current.showModal();redraw();load(row,()=>{if(dialog===current)redraw();}).then(()=>{if(dialog===current)redraw();});
   }
   function close(animated=false){const d=dialog;dialog=null;if(!d)return;const finish=()=>{if(d.open)d.close();d.remove();};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
-  function reset(){generation++;source.clear();pending.clear();updated.clear();states.clear();failures.clear();close();}
-  window.RWPriceHistory={load,drawBack,show,close,reset,parseHistory,buildSeries};
+  function reset(){generation++;source.clear();pending.clear();updated.clear();states.clear();failures.clear();ownerScope=null;hydration=null;close();}
+  function purge(){reset();clearDisk();}
+  window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries};
 })();
