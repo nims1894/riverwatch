@@ -52,6 +52,10 @@ body[data-rw-resuming] #enterBridgeBtn:disabled{opacity:.75}
 html[data-rw-widget-launch] #intro,body[data-rw-widget-entry] #intro{display:none!important}
 html[data-rw-widget-launch] #rwWidgetConnecting,body[data-rw-widget-entry] #rwWidgetConnecting{display:grid;place-content:center;min-height:100dvh;color:#8fcedb;background:#08111f;font:600 13px system-ui,sans-serif;letter-spacing:.07em;text-align:center}
 </style>
+<style id="rw-v2-first-paint">
+/* Classic scaffold is only a mounting target; never paint it on the v2 route. */
+#intro:not(.rw-intro-v2){visibility:hidden!important}
+</style>
 </head>
 <body data-rw-locked="true" data-rw-auth-stage="checking">
 <div id="rwWidgetConnecting" role="status" data-rw-no-translate>RiverWatch · CONNECTING…</div>
