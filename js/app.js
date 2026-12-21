@@ -6323,39 +6323,51 @@ function initRiverWatchIntro(){
     let w=0,h=0,raf=0,last=null,t=0,frameMs=45,hasFrame=false,lastDpr=0;
     function draw(){
         if(!ctx||w<2||h<2)return;
-        const started=performance.now();
-        rwDrawVoyage(ctx,model,w,h,t,weather(t),typeof rwLanguage==="undefined"?"en":rwLanguage);
-        frameMs=rwVMix(frameMs,Math.max(42,Math.min(125,(performance.now()-started)*1.35)),.20);
+        const started=performance.now(),state=weather(t);
+        // Reduced-motion mode keeps the requested voyage active, at a gentle pace and without lightning.
+        if(reduced.matches)state.flash=0;
+        rwDrawVoyage(ctx,model,w,h,t,state,typeof rwLanguage==="undefined"?"en":rwLanguage);
+        frameMs=rwVMix(frameMs,Math.max(reduced.matches?70:42,Math.min(125,(performance.now()-started)*1.35)),.20);
         hasFrame=true;
     }
     function canAnimate(){
         if(!ctx||document.hidden||intro.classList.contains("hidden"))return false;
-        const r=hero.getBoundingClientRect();return r.width>1&&r.height>1&&(r.bottom??r.height)>0&&(r.top??0)<(window.innerHeight||h);
+        const r=hero.getBoundingClientRect();return r.width>1&&r.height>1;
     }
-    function tick(now){
-        raf=0;if(!canAnimate()||reduced.matches){last=null;return;}
-        if(last===null){last=now;if(!hasFrame)draw();}
-        else if(now-last>=frameMs){t+=Math.min(.22,(now-last)/1000);last=now;draw();}
-        raf=requestAnimationFrame(tick);
-    }
-    function sync(){
-        if(canAnimate()&&!reduced.matches){if(!raf){last=null;raf=requestAnimationFrame(tick);}}
-        else{if(raf)cancelAnimationFrame(raf);raf=0;last=null;if(canAnimate()&&!hasFrame)raf=requestAnimationFrame(()=>{raf=0;if(canAnimate())draw();});}
-    }
-    function size(){
-        const r=hero.getBoundingClientRect();if(!ctx||r.width<2||r.height<2){sync();return;}
+    function measure(){
+        const r=hero.getBoundingClientRect();if(!ctx||r.width<2||r.height<2)return false;
         const dpr=Math.min(1.35,devicePixelRatio||1),nw=Math.round(r.width),nh=Math.round(r.height);
         if(nw!==w||nh!==h||lastDpr!==dpr){
             w=nw;h=nh;lastDpr=dpr;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);hasFrame=false;
         }
-        sync();
+        return true;
     }
+    function tick(now){
+        raf=0;if(!canAnimate()){last=null;return;}
+        if(!w||!h)measure();
+        if(last===null){last=now;if(!hasFrame)draw();}
+        else if(now-last>=frameMs){
+            t+=Math.min(.5,(now-last)/1000)*(reduced.matches?.60:1);last=now;draw();
+        }
+        if(canAnimate())raf=requestAnimationFrame(tick);
+    }
+    function sync(){
+        if(canAnimate()){
+            if(!raf){measure();last=null;raf=requestAnimationFrame(tick);}
+        }else{if(raf)cancelAnimationFrame(raf);raf=0;last=null;}
+    }
+    function size(){measure();sync();}
     intro.querySelectorAll("[data-rw-lang]").forEach(b=>b.addEventListener("click",()=>{rwSetLanguage(b.dataset.rwLang);if(canAnimate())draw();}));
     rwIntroAnimation={size,sync};
     if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(size);observer.observe(shell);observer.observe(hero);}
-    if(typeof IntersectionObserver!=="undefined")new IntersectionObserver(sync).observe(hero);
-    window.addEventListener("resize",size,{passive:true});window.addEventListener("scroll",sync,{passive:true,capture:true});window.addEventListener("pageshow",sync);document.addEventListener("visibilitychange",sync);
-    reduced.addEventListener?.("change",()=>{if(reduced.matches){t=12;draw();}sync();});
-    if(reduced.matches)t=12;
+    if(typeof IntersectionObserver!=="undefined")new IntersectionObserver(size).observe(hero);
+    // Authentication and bridge visibility can change after the initial layout on mobile.
+    if(typeof MutationObserver!=="undefined"){
+        const observer=new MutationObserver(size);
+        observer.observe(intro,{attributes:true,attributeFilter:["class","hidden","style"]});
+        observer.observe(document.body,{attributes:true,attributeFilter:["data-rw-locked","data-rw-auth-stage"]});
+    }
+    window.addEventListener("resize",size,{passive:true});window.addEventListener("pageshow",size);document.addEventListener("visibilitychange",size);
+    reduced.addEventListener?.("change",()=>{last=null;sync();});
     size();
 }
