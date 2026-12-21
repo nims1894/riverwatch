@@ -5612,6 +5612,14 @@ function rwCreateHudRadarTraffic(random=Math.random) {
         });
     };
 }
+// The fixed compass provides the reference: trend sets the illustrative heading,
+ // while weather independently controls oscillation. Neither is actual navigation.
+function rwHudTrendHeading(trend) {
+    return ({STRONG_UP:-45,UP:-22.5,STABLE:0,DOWN:22.5,STRONG_DOWN:45}[trend]??0)*Math.PI/180;
+}
+function rwHudApproachHeading(current,trend,dt) {
+    return current+(rwHudTrendHeading(trend)-current)*(1-Math.exp(-Math.max(0,dt)*2.7));
+}
 // Visual heading oscillation, not a change to the actual heading or financial data.
 function rwHudHeadingSway(state, t) {
     const radians=Math.PI/180;
@@ -5683,7 +5691,7 @@ function initRiverWatchHud() {
     document.head.append(style);
     const canvas=header.querySelector("canvas"), c=canvas.getContext("2d");
     if(!c)return;
-    let raf=0,last=null,t=0,state="CALM",trend="STABLE",trendTravel=0,pulseTravel=0,width=1,height=1,radarAngle=-Math.PI/2;
+    let raf=0,last=null,t=0,state="CALM",trend="STABLE",trendTravel=0,pulseTravel=0,headingAngle=0,width=1,height=1,radarAngle=-Math.PI/2;
     const radarTraffic=rwCreateHudRadarTraffic(),trendFlow=rwCreateHudTrendFlow();
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     function size() {
@@ -5825,7 +5833,7 @@ function initRiverWatchHud() {
         c.restore();
         const pulse=pulseTravel%1;
         c.save();c.globalAlpha=.62*(1-pulse);circle(X,Y,R*(.23+pulse*.51),"#62dfff",.75);c.restore();
-        const sway=rwHudHeadingSway(state,t);
+        const sway=headingAngle+rwHudHeadingSway(state,t);
         const bob=q*(.3+2.6*s.rough)*Math.sin(t*(.95+s.speed*.23));
         c.save();c.shadowBlur=10*q;c.shadowColor="#59e2ff";arrow(X,Y+bob,sway,R*.32,"#8ce8ff");c.restore();
         const fade=c.createLinearGradient(0,0,w*.59,0);fade.addColorStop(0,"#081725");fade.addColorStop(.58,"#081725f2");fade.addColorStop(1,"#08172500");c.fillStyle=fade;c.fillRect(0,0,w*.59,h);
@@ -5850,6 +5858,7 @@ function initRiverWatchHud() {
             t+=dt;
             const s=rwHudStates[state];
             radarAngle=(radarAngle+dt*s.radarRpm*Math.PI/30)%(Math.PI*2);
+            headingAngle=rwHudApproachHeading(headingAngle,trend,dt);
             pulseTravel+=dt*(.43+s.speed*.18);
             trendTravel+=dt*rwHudTrends[trend].speed;
             last=now;draw();
