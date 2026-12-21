@@ -5981,21 +5981,37 @@ const rwVMix=(a,b,t)=>a+(b-a)*t;
 const rwVSmooth=x=>{x=rwVClamp(x);return x*x*(3-2*x)};
 const rwVWrap=(n,m)=>((n%m)+m)%m;
 function rwVoyageRiver(z){return 8.6*Math.sin(z*.052)+3.0*Math.sin(z*.108+.8);}
+// A branch rejoins the main river; selection is based on synthetic route curvature/current scores.
+function rwVoyageBranch(z){
+    const cell=Math.floor((z-18)/82),start=cell*82+18+rwVHash(cell*3.1+2)*4,length=49+rwVHash(cell*5.7+1)*7;
+    const u=(z-start)/length;if(u<=0||u>=1)return null;
+    const side=rwVHash(cell*6.1+19)>.5?1:-1,amp=20+rwVHash(cell*3.4+7)*7;
+    const offset=side*amp*Math.pow(Math.sin(Math.PI*u),1.25);
+    const mainRisk=.25+rwVHash(cell*7.3+4)*.62,altRisk=.25+rwVHash(cell*2.7+6)*.62;
+    return {x:rwVoyageRiver(z)+offset,width:4.2+.55*Math.sin(z*.19+cell),offset,chosen:altRisk<mainRisk,cell,u,start,length};
+}
+function rwVoyageCourse(z){const b=rwVoyageBranch(z);return b?.chosen?b.x:rwVoyageRiver(z);}
+function rwVoyageChannel(z,x){const b=rwVoyageBranch(z);return b&&Math.abs(x-b.x)<Math.abs(x-rwVoyageRiver(z))?{x:b.x,w:b.width}:{x:rwVoyageRiver(z),w:rwVoyageWidth(z)};}
 function rwVoyageWidth(z){return 6.5+.8*Math.sin(z*.082)+.65*Math.cos(z*.041+.6);}
 function rwVoyageBank(z,side){return rwVoyageRiver(z)+side*(rwVoyageWidth(z)+.55*Math.sin(z*.17+side*2));}
 function rwVoyageHeight(z,side,d){
     if(d<=0)return 0;
     const ridge=5.5+3.3*Math.sin(z*.105+side*1.6)+2.6*Math.sin(z*.046-side*2.2);
-    const rise=1-Math.exp(-d*.105);
-    const detail=Math.sin(z*.26+d*.31+side)*.75+Math.sin(d*.53-z*.16)*.6+Math.sin(d*.19+z*.083)*2.1;
-    return Math.max(.04,rise*(ridge+4.0+detail)*1.43+d*.075);
+    const rise=1-Math.exp(-d*(.07+.047*(.5+.5*Math.sin(z*.087+side*1.4))));
+    const detail=Math.sin(z*.26+d*.31+side)*.75+Math.sin(d*.53-z*.16)*.6+Math.sin(d*.19+z*.083)*2.1+Math.sin(z*.17-d*.24+side)*1.15+Math.sin(z*.39+d*.43)*.36;
+    const elevation=Math.max(.04,rise*(ridge+4.0+detail)*1.43+d*.075),b=rwVoyageBranch(z);
+    if(b){
+        const x=rwVoyageBank(z,side)+side*d,edge=Math.abs(x-b.x)-b.width;
+        return Math.min(elevation,Math.max(0,edge)*(1.35+.22*Math.sin(z*.18)));
+    }
+    return elevation;
 }
 function rwVoyageSurface(x,z){
     const side=x<rwVoyageRiver(z)?-1:1,d=side*(x-rwVoyageBank(z,side));
     return d>0?rwVoyageHeight(z,side,d):0;
 }
 function rwVoyagePose(t){
-    const z=15+t*1.95,x=rwVoyageRiver(z),heading=Math.atan2(rwVoyageRiver(z+.15)-rwVoyageRiver(z-.15),.30);
+    const z=15+t*1.95,x=rwVoyageCourse(z),heading=Math.atan2(rwVoyageCourse(z+.15)-rwVoyageCourse(z-.15),.30);
     return {x,z,heading,s:Math.sin(heading),c:Math.cos(heading)};
 }
 function rwVoyageCamera(t,w,h,pose){
@@ -6047,12 +6063,76 @@ function rwCreateVoyageWeather(){
         return {kind:current,last,fade,flash:current==="STORM"?Math.max(0,1-(t-lightning)/.65):0};
     };
 }
+// Deterministic pseudo-random sampling; no frame-to-frame flicker.
+function rwVHash(n){const x=Math.sin(n*127.13+19.91)*43758.5453;return x-Math.floor(x);}
+const RW_SCAN_PERIOD=3.2,RW_SCAN_MAX=20,RW_SCAN_SPEED=RW_SCAN_MAX/RW_SCAN_PERIOD;
+function rwVoyageSurvey(t){
+    const age=rwVWrap(t,RW_SCAN_PERIOD),last=rwVoyagePose(t-age),prev=rwVoyagePose(t-age-RW_SCAN_PERIOD);
+    const origin=[last.x,1.55,last.z],rad=age*RW_SCAN_SPEED,begin=-145,now=rwVoyagePose(t);
+    function range(x,y,z){
+        // Terrain elevation adds slant range and steep ridges restrict coverage.
+        const zc=rwVClamp(z,begin,prev.z),xc=rwVoyageCourse(zc);
+        let old=Math.hypot(x-xc,z-zc,y*1.55);
+        for(const d of [-5,5]){
+            const zz=rwVClamp(zc+d,begin,prev.z);
+            old=Math.min(old,Math.hypot(x-rwVoyageCourse(zz),z-zz,y*1.55));
+        }
+        const live=Math.hypot(x-last.x,z-last.z,y*1.55),vx=x-last.x,vz=z-last.z,horizontal=Math.hypot(vx,vz);
+        const az=rwVWrap(Math.atan2(vx,vz),RW_VOYAGE_TAU),beam=beams[Math.round(az/RW_VOYAGE_TAU*96)%96];
+        const visible=beam?rwVSmooth((beam.hit+1.8-horizontal)/2.5):1;
+        const local=rwVSmooth((8.5-Math.hypot(x-now.x,z-now.z,y*1.5))/3.0);
+        const ancient=rwVSmooth((RW_SCAN_MAX-old)/5.2),fresh=rwVSmooth((rad-live)/4.5)*visible;
+        return Math.max(ancient,fresh,local);
+    }
+    // Ground intersection: keep the first visible terrain contact on each radial ray.
+    const beams=[];
+    for(let i=0;i<96;i++){
+        const angle=i*RW_VOYAGE_TAU/96,dx=Math.sin(angle),dz=Math.cos(angle);let hit=RW_SCAN_MAX;
+        for(let r=.7;r<RW_SCAN_MAX;r+=.42){
+            const x=origin[0]+dx*r,z=origin[2]+dz*r;
+            if(rwVoyageSurface(x,z)>1.55+r*.09){hit=r;break;}
+        }
+        beams.push({dx,dz,hit});
+    }
+    return {range,beams,origin,rad,age};
+}
+let rwFogCanvas=null,rwFogCtx=null;
+function rwFogBuffer(w,h){
+    const fw=120,fh=Math.max(70,Math.min(180,Math.round(h/w*fw)));
+    if(!rwFogCanvas){
+        rwFogCanvas=typeof OffscreenCanvas!=="undefined"?new OffscreenCanvas(fw,fh):document.createElement("canvas");
+        rwFogCtx=rwFogCanvas.getContext("2d",{willReadFrequently:true});
+    }
+    if(rwFogCanvas.width!==fw||rwFogCanvas.height!==fh){rwFogCanvas.width=fw;rwFogCanvas.height=fh;}
+    rwFogCtx.setTransform(fw/w,0,0,fh/h,0,0);rwFogCtx.fillStyle="#ffffff";rwFogCtx.fillRect(0,0,w,h);
+    return {canvas:rwFogCanvas,ctx:rwFogCtx,fw,fh};
+}
+const RW_FOG_LATTICE=Object.fromEntries([21,3,47].map(seed=>[seed,Float32Array.from({length:4096},(_,i)=>rwVHash((i%64)*17.7+Math.floor(i/64)*93.1+seed))]));
+function rwFogNoise(x,y,seed){
+    const ix=Math.floor(x),iy=Math.floor(y),u=rwVSmooth(x-ix),v=rwVSmooth(y-iy),grid=RW_FOG_LATTICE[seed];
+    const n=(a,b)=>grid[(b&63)*64+(a&63)];
+    return rwVMix(rwVMix(n(ix,iy),n(ix+1,iy),u),rwVMix(n(ix,iy+1),n(ix+1,iy+1),u),v);
+}
+function rwFogPaint(ctx,buffer,w,h,t,weather){
+    const {canvas,ctx:mask,fw,fh}=buffer,img=mask.getImageData(0,0,fw,fh),dd=img.data;
+    const alphaCopy=new Uint8Array(fw*fh);for(let i=0;i<alphaCopy.length;i++)alphaCopy[i]=dd[i*4];
+    const drift=t*(weather==="WIND"||weather==="STORM"?.23:.13);
+    for(let y=0;y<fh;y++)for(let x=0;x<fw;x++){
+        const i=(y*fw+x)*4;let sum=0,weight=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const a=rwVClamp(x+dx,0,fw-1),b=rwVClamp(y+dy,0,fh-1),k=dx===0&&dy===0?4:1;sum+=alphaCopy[b*fw+a]*k;weight+=k;}const m=sum/(weight*255);if(m<.01){dd[i+3]=0;continue;}
+        const u=x/fw,v=y/fh;
+        const n=rwFogNoise(u*3.2-drift,v*7.2+t*.035,21)*.57+rwFogNoise(u*8.0-drift*.75,v*13.5-t*.05,3)*.30+rwFogNoise(u*23-drift*1.8,v*19,47)*.13;
+        const cloud=rwVClamp((n-.29)*1.7);
+        dd[i]=Math.round(10+cloud*33);dd[i+1]=Math.round(24+cloud*44);dd[i+2]=Math.round(35+cloud*55);
+        dd[i+3]=Math.round(255*rwVClamp(m*(.87+cloud*.13)));
+    }
+    mask.setTransform(1,0,0,1,0,0);mask.putImageData(img,0,0);ctx.save();ctx.imageSmoothingEnabled=true;ctx.drawImage(canvas,0,0,w,h);ctx.restore();
+}
 // Cache static terrain geometry and true elevation contours; only the camera and effects change per frame.
 let rwVoyageTerrainCache=null;
 function rwVoyageTerrain(zs){
     const id=zs[0]+":"+zs.length;if(rwVoyageTerrainCache?.id===id)return rwVoyageTerrainCache.list;
-    const ds=[0,1.3,3,5.5,9,14,20,29,41,57,78,110],levels=Array.from({length:17},(_,i)=>(i+1)*1.03),list=[];
-    function vertex(z,side,d){return [rwVoyageBank(z,side)+side*d,rwVoyageHeight(z,side,d),z];}
+    const ds=[0,1.1,2.5,4.1,6.2,8.7,11.5,14.5,18,22,27,34,45,60,80,110],levels=Array.from({length:17},(_,i)=>(i+1)*1.03),list=[];
+    function vertex(z,side,d){const dz=d===0?0:Math.sin(z*.83+d*2.15+side)*Math.min(1.75,d*.07),dd=d===0?0:d*(1+.055*Math.sin(z*.47+d*.83));return [rwVoyageBank(z+dz,side)+side*dd,rwVoyageHeight(z+dz,side,dd),z+dz];}
     function tri(v){
         const center=[(v[0][0]+v[1][0]+v[2][0])/3,(v[0][1]+v[1][1]+v[2][1])/3,(v[0][2]+v[1][2]+v[2][2])/3];
         const a=v[1].map((x,i)=>x-v[0][i]),b=v[2].map((x,i)=>x-v[0][i]),n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],ln=Math.hypot(...n)||1;
@@ -6075,8 +6155,8 @@ function rwVoyageTerrain(zs){
 }
 function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     if(w<2||h<2)return;
-    const pose=rwVoyagePose(t),camera=rwVoyageCamera(t,w,h,pose),{phase,ar,scene}=camera;
-    const q=rwVClamp(w/390,.72,1.35),step=5.8,z0=Math.floor((Math.min(camera.origin[2],pose.z)-15)/(step*2))*step*2,z1=Math.ceil((pose.z+155+Math.max(0,camera.origin[1]-10)*1.25)/(step*4))*step*4;
+    const pose=rwVoyagePose(t),camera=rwVoyageCamera(t,w,h,pose),{phase,ar,scene}=camera,survey=rwVoyageSurvey(t),fogBuffer=rwFogBuffer(w,h);
+    const q=rwVClamp(w/390,.72,1.35),step=5.2,z0=Math.floor((Math.min(camera.origin[2],pose.z)-15)/(step*2))*step*2,z1=Math.ceil((pose.z+155+Math.max(0,camera.origin[1]-10)*1.25)/(step*4))*step*4;
     const level=(kind)=>((weather.kind===kind?weather.fade:0)+(weather.last===kind?1-weather.fade:0));
     const clouds=level("CLOUD")+.65*level("STORM")+.45*level("FOG"),fog=level("FOG")*.38+level("STORM")*.12+level("SNOW")*.06;
     const sky=ctx.createLinearGradient(0,0,0,h);sky.addColorStop(0,"#0c232f");sky.addColorStop(.43,"#0b1c2a");sky.addColorStop(1,"#06121d");ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
@@ -6107,80 +6187,124 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     };
     const point=(a)=>{const v=camera.view(a);return v[2]>.65?camera.project(v):null};
     const terrain=[],water=[],zs=[];
+    function fogMask(pts,known){
+        if(pts.length<3)return;const c=fogBuffer.ctx,v=Math.round(255*(1-rwVClamp(known)));
+        c.fillStyle="rgb("+v+","+v+","+v+")";c.beginPath();c.moveTo(pts[0].x,pts[0].y);
+        for(let i=1;i<pts.length;i++)c.lineTo(pts[i].x,pts[i].y);c.closePath();c.fill();
+    }
+    const knownAt=(x,y,z)=>survey.range(x,y,z);
+    // Screen-space shape batches are backed by world-space projected strokes.
+    function flowBatch(items,colors){
+        for(let k=0;k<colors.length;k++){ctx.beginPath();for(const item of items){
+            if(item.k!==k)continue;const p=camera.clip([item.a,item.b],false);if(p.length!==2||!visible(p))continue;
+            ctx.moveTo(p[0].x,p[0].y);ctx.lineTo(p[1].x,p[1].y);
+        }ctx.strokeStyle=colors[k][0];ctx.lineWidth=colors[k][1]*q;ctx.stroke();}
+    }
     for(let z=z0;z<=z1;z+=step)zs.push(z);
     // World-space river surface. The lines and wake flow in world coordinates.
     for(let i=0;i<zs.length-1;i++){
         const z=zs[i],n=zs[i+1];
         const xyz=[[rwVoyageBank(z,-1),0,z],[rwVoyageBank(z,1),0,z],[rwVoyageBank(n,1),0,n],[rwVoyageBank(n,-1),0,n]];
-        const pts=camera.clip(xyz,true);if(pts.length>=3&&visible(pts))water.push({pts,d:pts.reduce((a,b)=>a+b.d,0)/pts.length});
+        const pts=camera.clip(xyz,true);if(pts.length>=3&&visible(pts))water.push({pts,d:pts.reduce((a,b)=>a+b.d,0)/pts.length,known:knownAt(rwVoyageRiver((z+n)*.5),0,(z+n)*.5)});
+    }
+    for(let i=0;i<zs.length-1;i++){
+        const z=zs[i],n=zs[i+1],a=rwVoyageBranch(z),b=rwVoyageBranch(n);if(!a||!b)continue;
+        const xyz=[[a.x-a.width,0,z],[a.x+a.width,0,z],[b.x+b.width,0,n],[b.x-b.width,0,n]],pts=camera.clip(xyz,true);
+        if(pts.length>=3&&visible(pts))water.push({pts,d:pts.reduce((v,p)=>v+p.d,0)/pts.length,known:knownAt((a.x+b.x)*.5,0,(z+n)*.5)});
     }
     water.sort((a,b)=>b.d-a.d);
-    for(const p of water){const f=rwVClamp(p.d/150),v=Math.round(22+f*7);draw(p.pts,null,0,"rgb(7,"+v+","+(v+12)+")",true);}
+    for(const p of water){const f=rwVClamp(p.d/150),v=Math.round(22+f*7);draw(p.pts,null,0,"rgb(7,"+v+","+(v+12)+")",true);fogMask(p.pts,p.known);}
     // Fine navigational grid follows the curvature of the same channel.
     for(let k=-5;k<=5;k++){
         curve(zs.map(z=>[rwVoyageRiver(z)+rwVoyageWidth(z)*k/5.5,.012,z]),k===0?"#3e879a54":"#31667b38",.56*q);
     }
     for(const z of zs){const a=rwVoyageBank(z,-1),b=rwVoyageBank(z,1);segment([a,.02,z],[b,.02,z],"#2a617945",.53*q);}
     // Broad terrain composed of solid depth-shaded triangles, with contour segments on the same surfaces.
-    const sweepZ=pose.z-18+phase*38;
-    const pulseAge=rwVWrap(t,3.2),pulseOrigin=rwVoyagePose(Math.max(0,t-pulseAge)),pulseR=.9+pulseAge*6.8;
     for(const m of rwVoyageTerrain(zs)){
         const pts=camera.clip(m.v,true);if(pts.length<3||!visible(pts))continue;
-        const d=pts.reduce((a,b)=>a+b.d,0)/pts.length,center=m.center;
-        const pulse=ar*Math.max(0,1-Math.abs(Math.hypot(center[0]-pulseOrigin.x,center[2]-pulseOrigin.z)-pulseR)/3.1);
-        const scan=scene===0?.8*Math.max(0,1-Math.abs(center[2]-sweepZ)/8):0;
-        terrain.push({pts,d,light:m.light,glow:Math.max(pulse,scan),contours:m.contours});
+        const d=pts.reduce((a,b)=>a+b.d,0)/pts.length,c=m.center,known=knownAt(c[0],c[1],c[2]);
+        const dx=c[0]-survey.origin[0],dz=c[2]-survey.origin[2],dist=Math.hypot(dx,dz),angle=rwVWrap(Math.atan2(dx,dz),RW_VOYAGE_TAU);
+        const beam=survey.beams[Math.round(angle/RW_VOYAGE_TAU*96)%96];
+        const pulse=known>.08&&dist<=beam.hit+1.6&&c[1]>0.2?Math.max(0,1-Math.abs(dist-survey.rad)/2.1):0;
+        terrain.push({pts,d,light:m.light,glow:pulse,known,wet:m.v.every(v=>v[1]<.18),contours:m.contours});
     }
     terrain.sort((a,b)=>b.d-a.d);
     for(const o of terrain){
-        const f=rwVClamp((o.d-15)/145),l=o.light,near=1-f,g=o.glow;
-        const fill="rgb("+Math.round(5+l*10+g*13)+","+Math.round(15+l*28+g*12)+","+Math.round(25+l*40+g*2)+")";
-        draw(o.pts,"rgba(57,137,164,"+(.20+.22*near)+")",.62*q,fill,true);
+        const f=rwVClamp((o.d-15)/145),l=o.light,near=1-f,g=o.glow,k=o.known;
+        if(k<.012){fogMask(o.pts,0);continue;}
+        const fill="rgb("+Math.round(8+l*9*k+g*22)+","+Math.round(21+l*23*k+g*14)+","+Math.round(31+l*34*k+g*3)+")";
+        draw(o.pts,k>.025&&!o.wet?"rgba(57,137,164,"+k*(.17+.20*near)+")":null,.58*q,o.wet?"#081d2a":fill,true);
+        fogMask(o.pts,k);
+        if(k<.04)continue;
         for(const c of o.contours){
-            if(o.d>115&&!c.amber&&c.a[1]%2.06>1.05)continue;
-            const amber=g>.15||c.amber;
-            segment(c.a,c.b,amber?"rgba(232,176,87,"+(.48+near*.30+g*.16)+")":"rgba(80,190,210,"+(.36+near*.36)+")",amber?1.0*q:.76*q);
+            const amber=g>.27;
+            segment(c.a,c.b,amber?"rgba(232,176,87,"+k*(.43+g*.45)+")":"rgba(80,190,210,"+k*(.29+near*.31)+")",amber?.98*q:.65*q);
         }
     }
-    // Shoreline boundary and route spine, restrained but readable in the aerial scene.
-    for(const side of [-1,1])curve(zs.map(z=>[rwVoyageBank(z,side),.045,z]),"#64d3df8c",.98*q);
-    const rp=[];for(let z=pose.z+3.4;z<pose.z+210;z+=1.15)rp.push([rwVoyageRiver(z),.08,z]);
-    curve(rp,"#31859665",.95*q);ctx.save();ctx.shadowColor="#36c9e5";ctx.shadowBlur=2.5*q;const active=scene===0?Math.round(rwVMix(rp.length*.27,rp.length,rwVSmooth(phase/2.5))):rp.length;curve(rp.slice(0,active),"#44d8eaad",1.65*q);ctx.restore();
-    // Powerful downstream current: streaks, cross-wave crests, and bank-side whirlpools.
-    // These are effects in the fictional river, not investment or real weather data.
-    const wind=level("WIND")+.65*level("STORM");
-    for(let j=0;j<135;j++){
-        const z=pose.z-43+rwVWrap(j*7.19-t*(5.9+wind*2.8),175),fraction=(j*.61803398875)%1;
-        const x=rwVoyageRiver(z)+(fraction-.5)*rwVoyageWidth(z)*1.67;
-        const len=1.15+(j%5)*.55,side=.22*Math.sin(j+t*2)+wind*.32*Math.sin(j);
-        const a=[x,.045,z],b=[x+side,.045,z+len];
-        segment(a,b,"rgba(128,221,231,"+(.34+.22*(j%3)/2+wind*.15)+")",(j%5===0?1.55:.85)*q);
+    // Reconstruct the curved branch bed at finer resolution than the terrain mesh,
+    // ensuring the navigable cut stays continuous at junctions.
+    const cut=[];
+    for(let z=Math.max(z0,pose.z-62);z<Math.min(z1,pose.z+26);z+=1.45){
+        const nz=z+1.45,b=rwVoyageBranch(z),n=rwVoyageBranch(nz);
+        if(!b||!n||knownAt(b.x,0,z)<.025)continue;
+        const xyz=[[b.x-b.width,.015,z],[b.x+b.width,.015,z],[n.x+n.width,.015,nz],[n.x-n.width,.015,nz]],pts=camera.clip(xyz,true);
+        if(pts.length>=3&&visible(pts))cut.push({pts,d:pts.reduce((v,p)=>v+p.d,0)/pts.length,known:knownAt((b.x+n.x)*.5,0,(z+nz)*.5),b,n,z,nz});
     }
-    // Flow crests cross the channel obliquely; moving phase travels downstream.
-    for(let j=0;j<36;j++){
-        const z=pose.z-18+rwVWrap(j*4.81-t*6.1,118),width=rwVoyageWidth(z),part=(j*.618)%1,side=part<.5?-1:1;
-        const pts=[];for(let k=0;k<9;k++){const u=k/8,d=side*width*(.26+.58*u);
-            pts.push([rwVoyageRiver(z)+d,.075,z+(u-.5)*1.35+.24*Math.sin(u*8+t*3+j)]);}
-        curve(pts,"rgba(151,229,235,"+(.42+.18*Math.sin(j*1.9+t*3)+wind*.12)+")",1.15*q);
+    cut.sort((a,b)=>b.d-a.d);
+    for(const o of cut){
+        draw(o.pts,null,0,"#091e2a",true);fogMask(o.pts,o.known);
+        for(const side of [-1,1]){
+            const a=[o.b.x+side*o.b.width,.04,o.z],b=[o.n.x+side*o.n.width,.04,o.nz];
+            // Don't draw a boundary through another channel at a fork.
+            if(Math.abs(a[0]-rwVoyageRiver(o.z))>rwVoyageWidth(o.z)*.98)
+                segment(a,b,"rgba(82,160,179,"+o.known*.55+")",.7*q);
+        }
+        segment([o.b.x-o.b.width,.023,o.z],[o.b.x+o.b.width,.023,o.z],"#2a586b35",.48*q);
     }
-    // Spatially fixed eddies form near alternating banks, and spiral downstream around the centers.
-    const cell=Math.floor((pose.z-35)/22);
+    // Thin projected guidance only in surveyed water, not an illuminated rope into the unknown.
+    for(const side of [-1,1])curve(zs.map(z=>[rwVoyageBank(z,side),.045,z]),"#64d3df60",.82*q);
+    for(let d=3.5;d<19;d+=1.75){
+        const z=pose.z+d, x=rwVoyageCourse(z);
+        if(knownAt(x,0,z)<.30||knownAt(rwVoyageCourse(z+.9),0,z+.9)<.30)continue;
+        const zn=z+.9,xn=rwVoyageCourse(zn);
+        segment([x,.035,z],[xn,.035,zn],"#66cbdcb0",.82*q);
+        if(d%3.5<.2){segment([x-.34,.035,z-.32],[x,.035,z],"#5fc3d48a",.72*q);segment([x+.34,.035,z-.32],[x,.035,z],"#5fc3d48a",.72*q);}
+    }
+    for(let d=4;d<17;d+=2.1){const z=pose.z+d,b=rwVoyageBranch(z);if(!b||Math.abs(b.offset)<6)continue;
+        const x=b.chosen?rwVoyageRiver(z):b.x,n=rwVoyageBranch(z+.8);
+        if(!n||knownAt(x,0,z)<.35)continue;segment([x,.04,z],[b.chosen?rwVoyageRiver(z+.8):n.x,.04,z+.8],"#7597a57a",.7*q);
+    }
+    const wind=level("WIND")+.65*level("STORM"),flow=[];
+    // Organic streamlines: uneven seeds, velocity shear and drifting short foam flecks.
+    for(let j=0;j<290;j++){
+        const u=rwVHash(j*2.1),v=rwVHash(j*3.7+18),f=rwVHash(j*5.3+90),speed=4.9+3*u+wind*2;
+        const z=pose.z-55+rwVWrap(u*171-t*speed,171),branch=rwVoyageBranch(z),alt=branch&&rwVHash(j*6.9)>.56,width=alt?branch.width:rwVoyageWidth(z);
+        const lateral=(v-.5)*width*1.78,drift=.19*Math.sin(z*.82+t*1.4+j*.17)+.15*Math.sin(z*.31+j);
+        const x=(alt?branch.x:rwVoyageRiver(z))+lateral+drift,len=.2+f*1.45,zn=z-len;
+        if(knownAt(x,0,z)<.08)continue;
+        const xn=(alt?(rwVoyageBranch(zn)?.x??rwVoyageRiver(zn)):rwVoyageRiver(zn))+lateral+drift+.16*Math.sin(j+t*2);
+        flow.push({a:[x,.05,z],b:[xn,.05,zn],k:f>.86?2:f>.41?1:0});
+    }
+    // Eddies are localized turbulent particles near real bends; irregular radius, direction, location and lifespan.
+    const cell=Math.floor((pose.z-58)/17);
     for(let i=0;i<9;i++){
-        const n=cell+i,z=n*22+8.6,side=n%2===0?1:-1,center=rwVoyageRiver(z)+side*rwVoyageWidth(z)*.55;
-        const pc=point([center,0,z]);if(!pc||pc.x<-70||pc.x>w+70||pc.y<-70||pc.y>h+70)continue;
-        for(let k=0;k<3;k++){
-            const pts=[];for(let j=0;j<27;j++){
-                const u=j/26,a=u*RW_VOYAGE_TAU*1.05+side*t*1.9+k*RW_VOYAGE_TAU/3,r=.16+u*(2.10+wind*.18);
-                pts.push([center+Math.cos(a)*r,.095,z+Math.sin(a)*r*1.40]);}
-            curve(pts,"rgba(132,226,235,"+(.55-k*.09)+")",(k===0?1.7:1.0)*q);
-        }
-        // Short foam fragments circulate along the outer rim.
-        for(let j=0;j<5;j++){
-            const a=side*t*1.7+j*RW_VOYAGE_TAU/5+n,rad=2.0,pts=[];
-            for(let k=0;k<4;k++){const b=a+k*.13;pts.push([center+Math.cos(b)*rad,.11,z+Math.sin(b)*rad*1.38]);}
-            curve(pts,"#c7f7f4d0",1.7*q);
+        const n=cell+i,seed=n*13.17;if(rwVHash(seed+6)<.23)continue;
+        const z=n*17+2+rwVHash(seed+11)*13,side=rwVHash(seed+8)>.5?1:-1;
+        const cx=rwVoyageRiver(z)+side*rwVoyageWidth(z)*(.37+rwVHash(seed+3)*.26);
+        const size=.75+rwVHash(seed+12)*1.4,ell=.72+rwVHash(seed+5)*.95,drift=.18*Math.sin(t*.8+n);
+        if(knownAt(cx,0,z)<.13)continue;
+        const pc=point([cx,0,z]);if(!pc||pc.x<-90||pc.x>w+90||pc.y<-90||pc.y>h+90)continue;
+        for(let j=0;j<35;j++){
+            const a0=rwVHash(seed+j*1.73)*RW_VOYAGE_TAU,phase=rwVWrap(t*(.31+rwVHash(seed+j*3.8)*.31)+rwVHash(j+seed),1);
+            if(phase<.10||phase>.94)continue;
+            const r=size*(.25+.75*rwVHash(j*2.17+seed))*(.75+.3*phase),a=a0+side*t*(.65+.34/(r+.3)),b=a+side*(.08+.14*rwVHash(j*2+seed));
+            const zz=z+Math.sin(a)*r*ell+drift,xx=cx+Math.cos(a)*r+.14*Math.sin(a*2.7+t);
+            const z2=z+Math.sin(b)*r*ell+drift,x2=cx+Math.cos(b)*r+.14*Math.sin(b*2.7+t);
+            if(Math.abs(xx-rwVoyageRiver(zz))>rwVoyageWidth(zz)*.92)continue;
+            flow.push({a:[xx,.07,zz],b:[x2,.07,z2],k:rwVHash(seed+j*7)>.83?2:1});
         }
     }
+    flowBatch(flow,[["#79c9d52a",.65],["#9cd9df62",.8],["#c6f6f6a6",1.16]]);
     // AR radar in the world plane, relative ticks rotate with the vessel heading.
     function circle(cx,cz,r,y=.065){return Array.from({length:81},(_,i)=>{const a=i*RW_VOYAGE_TAU/80;return [cx+Math.sin(a)*r,y,cz+Math.cos(a)*r,];});}
     if(ar>.01){
@@ -6199,31 +6323,46 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
         segment([pose.x+pose.s*3.4,.08,pose.z+pose.c*3.4],f,"#6df5eb",1.6*q);
         const bearing=point([f[0],.18,f[2]]);if(bearing){ctx.font="700 "+Math.round(9*q)+"px monospace";ctx.fillStyle="#6df5eb";ctx.textAlign="center";ctx.fillText("000",bearing.x,bearing.y-3*q);}
         const sweep=t*.59;segment([pose.x,.09,pose.z],[pose.x+Math.sin(sweep)*5.2,.09,pose.z+Math.cos(sweep)*5.2],"#b4baffad",1.2*q);
-        for(let k=0;k<2;k++){
-            const age=rwVWrap(t+k*1.6,3.2),origin=rwVoyagePose(Math.max(0,t-age)),r=.9+age*6.8;
-            const pts=circle(origin.x,origin.z,r).map(v=>[v[0],.10+rwVoyageSurface(v[0],v[2]),v[2]]);
-            curve(pts,"rgba(147,190,255,"+(.56*(1-age/3.2))+")",1.28*q);
-        }
-        for(let i=0;i<10;i++){
-            const a=i*2.39996,dist=3.5+(i%5)*1.8,x=pulseOrigin.x+Math.sin(a)*dist,z=pulseOrigin.z+Math.cos(a)*dist;
-            const delta=pulseR-dist;if(delta<0||delta>2.2)continue;
-            const p=point([x,rwVoyageSurface(x,z)+.15,z]);if(!p)continue;ctx.globalAlpha=ar*(1-delta/2.2);ctx.fillStyle="#f2ad66";ctx.fillRect(p.x-1.5*q,p.y-1.5*q,3*q,3*q);
-        }
         ctx.restore();
     }
-    // Wake generated behind the moving vessel, tied to the actual tangent and past positions.
-    for(const side of [-1,1])for(let k=0;k<4;k++){
-        const wake=[];for(let j=0;j<29;j++){const d=j*.43+.12,pp=rwVoyagePose(Math.max(0,t-d*.48));const offset=side*(.68+d*(.37+k*.072)+.18*Math.sin(d*4-t*3.1+k));
-            const zz=pp.z-pp.c*(2.8+d*.45),xx=pp.x-pp.s*(2.8+d*.45);
-            wake.push([xx+pp.c*offset,.05,zz-pp.s*offset]);}
-        curve(wake,"rgba(124,226,235,"+(.78-k*.11)+")",(k===0?2.15:1.20)*q);
+    // A single outward wave travels to first terrain intersection and fades at finite range.
+    if(survey.rad>.3){
+        const fade=1-rwVSmooth((survey.rad-RW_SCAN_MAX*.78)/(RW_SCAN_MAX*.22)),pts=[];
+        for(let i=0;i<=survey.beams.length;i++){
+            const b=survey.beams[i%survey.beams.length];
+            if(survey.rad>b.hit+.32){
+                if(pts.length>1)curve(pts.splice(0),"rgba(111,191,214,"+(.35*fade)+")",1.0*q);else pts.length=0;
+                if(Math.abs(survey.rad-b.hit)<1.6&&i%2===0){
+                    const x=survey.origin[0]+b.dx*b.hit,z=survey.origin[2]+b.dz*b.hit,p=point([x,rwVoyageSurface(x,z)+.10,z]);
+                    if(p){ctx.fillStyle="rgba(237,167,82,"+(fade*.55)+")";ctx.fillRect(p.x-.9*q,p.y-.9*q,1.8*q,1.8*q);}
+                }
+            }else{
+                const x=survey.origin[0]+b.dx*survey.rad,z=survey.origin[2]+b.dz*survey.rad;
+                pts.push([x,.08+rwVoyageSurface(x,z),z]);
+            }
+        }
+        if(pts.length>1)curve(pts,"rgba(111,191,214,"+(.35*fade)+")",1.0*q);
     }
-    for(const side of [-1,1])for(let j=0;j<24;j++){
-        const age=rwVWrap(t*2.2+j*.618,1),spread=.45+age*2.5,fore=2.5-age*4.6;
-        const xx=pose.x+pose.s*fore+pose.c*side*spread,zz=pose.z+pose.c*fore-pose.s*side*spread;
-        const end=[xx+pose.c*side*.28-pose.s*.40,.06+Math.sin(age*Math.PI)*.16,zz-pose.s*side*.28-pose.c*.40];
-        segment([xx,.09+Math.sin(age*Math.PI)*(.17+wind*.1),zz],end,"rgba(195,246,248,"+(.55*(1-age)+.1)+")",(1.0+(j%3)*.3)*q);
+    // Fragmented foam, spreading from the stern along true past positions; no continuous wake ropes.
+    const wake=[];
+    for(let j=0;j<230;j++){
+        const seed=j*8.3,life=rwVWrap(t*.56+rwVHash(seed+2),1),d=.1+life*15,pp=rwVoyagePose(t-d*.39);
+        const side=rwVHash(seed+5)>.5?1:-1,r=rwVHash(seed+12),spread=(.42+d*(.18+.14*r))*side;
+        const offset=spread+(rwVHash(seed+7)-.5)*(.45+d*.13),back=2.65+d*.43;
+        const zz=pp.z-pp.c*back-pp.s*offset,xx=pp.x-pp.s*back+pp.c*offset;
+        const ch=rwVoyageChannel(zz,xx);if(Math.abs(xx-ch.x)>ch.w*.94)continue;
+        const len=.13+.55*rwVHash(seed+19),forward=-len,lat=side*len*(.23+r*.48);
+        const xx2=xx+pp.s*forward+pp.c*lat,zz2=zz+pp.c*forward-pp.s*lat;
+        wake.push({a:[xx,.05,zz],b:[xx2,.05,zz2],k:life>.68?0:life>.25?1:2});
     }
+    for(const side of [-1,1])for(let j=0;j<22;j++){
+        const r=rwVHash(j*6.8+side),age=rwVWrap(t*1.7+rwVHash(j*3.1),1),s=.55+age*1.75,fore=2.8-age*3.6;
+        const xx=pose.x+pose.s*fore+pose.c*side*s,zz=pose.z+pose.c*fore-pose.s*side*s;
+        wake.push({a:[xx,.07+Math.sin(age*Math.PI)*(.13+wind*.14),zz],b:[xx+pose.c*side*.19-pose.s*.23,.065,zz-pose.s*side*.19-pose.c*.23],k:r>.7?2:1});
+    }
+    flowBatch(wake,[["#82cbd93d",.58],["#a1e9eb78",.77],["#d2f7f5b7",1.12]]);
+    // The fog mask is depth-ordered with terrain and water, and the noise drifts over all unsurveyed surfaces.
+    rwFogPaint(ctx,fogBuffer,w,h,t,weather.kind);
     // Hull mesh, original Koru geometry, opaque enough to read against terrain; the lines maintain CAD identity.
     const roll=.075*Math.sin(t*2.1)+.04*Math.sin(t*3.8)+wind*.06*Math.sin(t*2.4),bob=.14*Math.sin(t*2.7)+.05*Math.sin(t*4.6),pitch=.045*Math.sin(t*2.25);
     function world([x,y,z]){const px=x*Math.cos(pitch)-y*Math.sin(pitch),py=x*Math.sin(pitch)+y*Math.cos(pitch),yy=py*Math.cos(roll)-z*Math.sin(roll),zz=py*Math.sin(roll)+z*Math.cos(roll);return [pose.x+pose.s*px+pose.c*zz,yy+.30+bob,pose.z+pose.c*px-pose.s*zz];}
@@ -6265,6 +6404,30 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     }
     const vignette=ctx.createRadialGradient(w*.5,h*.48,Math.min(w,h)*.25,w*.5,h*.48,Math.max(w,h)*.78);
     vignette.addColorStop(0,"#030b1100");vignette.addColorStop(1,"#02091175");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
+    // North-up local chart: surveyed water/land and historic track, unknown areas stay dark.
+    const mw=108*q,mh=127*q,mx=w-mw-8*q,my=h-mh-19*q,scale=1.34*q;
+    ctx.save();ctx.beginPath();ctx.rect(mx,my,mw,mh);ctx.clip();ctx.fillStyle="#061522e8";ctx.fillRect(mx,my,mw,mh);
+    const mapX=x=>mx+mw*.5+(x-pose.x)*scale,mapY=z=>my+mh*.43-(z-pose.z)*scale;
+    const zzMin=pose.z-55,zzMax=pose.z+38;
+    // Approximate chart tiles reflect the same coverage function as the 3D world.
+    for(let z=zzMin;z<zzMax;z+=2.7)for(let x=pose.x-43;x<pose.x+43;x+=2.7){
+        const k=knownAt(x,rwVoyageSurface(x,z),z);if(k<.035)continue;
+        const wet=rwVoyageSurface(x,z)<.15;ctx.fillStyle=wet?"rgba(41,112,137,"+(.18+.42*k)+")":"rgba(34,75,88,"+(.10+.30*k)+")";
+        ctx.fillRect(mapX(x),mapY(z),2.8*scale,2.8*scale);
+    }
+    for(let z=zzMin;z<zzMax;z+=1.3){
+        const nz=z+1.3,branch=rwVoyageBranch(z),bn=rwVoyageBranch(nz);
+        const paths=[[rwVoyageRiver(z),rwVoyageRiver(nz)],...(branch&&bn?[[branch.x,bn.x]]:[])];
+        for(const [x,nx] of paths){const k=knownAt(x,0,z);if(k<.16)continue;ctx.strokeStyle="rgba(88,151,168,"+(.17+k*.37)+")";ctx.lineWidth=2.7*q;ctx.beginPath();ctx.moveTo(mapX(x),mapY(z));ctx.lineTo(mapX(nx),mapY(nz));ctx.stroke();}
+        if(z<pose.z){ctx.strokeStyle="#62aebaae";ctx.lineWidth=.88*q;ctx.beginPath();ctx.moveTo(mapX(rwVoyageCourse(z)),mapY(z));ctx.lineTo(mapX(rwVoyageCourse(Math.min(nz,pose.z))),mapY(Math.min(nz,pose.z)));ctx.stroke();}
+        else if(knownAt(rwVoyageCourse(z),0,z)>.35&&knownAt(rwVoyageCourse(nz),0,nz)>.35){ctx.strokeStyle="#9fe8ed";ctx.lineWidth=1.1*q;ctx.beginPath();ctx.moveTo(mapX(rwVoyageCourse(z)),mapY(z));ctx.lineTo(mapX(rwVoyageCourse(nz)),mapY(nz));ctx.stroke();}
+    }
+    const px=mapX(pose.x),py=mapY(pose.z);
+    ctx.beginPath();ctx.arc(px,py,RW_SCAN_MAX*scale,0,RW_VOYAGE_TAU);ctx.strokeStyle="#6bc5d24d";ctx.lineWidth=.65*q;ctx.stroke();
+    if(survey.rad>1){ctx.beginPath();ctx.arc(mapX(survey.origin[0]),mapY(survey.origin[2]),survey.rad*scale,0,RW_VOYAGE_TAU);ctx.strokeStyle="#98e1ed84";ctx.stroke();}
+    ctx.save();ctx.translate(px,py);ctx.rotate(pose.heading);ctx.beginPath();ctx.moveTo(0,-5*q);ctx.lineTo(3.1*q,4*q);ctx.lineTo(0,2*q);ctx.lineTo(-3.1*q,4*q);ctx.closePath();ctx.fillStyle="#c0f9f7";ctx.fill();ctx.restore();
+    ctx.fillStyle="#061522dc";ctx.fillRect(mx,my,mw,14*q);ctx.font="600 "+Math.round(8*q)+"px system-ui";ctx.fillStyle="#a0d6de";ctx.textAlign="left";ctx.textBaseline="middle";const currentBranch=rwVoyageBranch(pose.z),rb=currentBranch||rwVoyageBranch(pose.z+7);const decision=rb&&(currentBranch||knownAt(rwVoyageCourse(pose.z+7),0,pose.z+7)>.32);ctx.fillText(decision?"ROUTE "+(rb.chosen?"B":"A"):"NAV MAP",mx+5*q,my+7*q);ctx.textAlign="right";ctx.fillText("N ↑",mx+mw-5*q,my+7*q);
+    ctx.restore();ctx.strokeStyle="#4e849685";ctx.lineWidth=.75*q;ctx.strokeRect(mx,my,mw,mh);
     const label=(language==="ko"?["광역 지형 탐색","선체 식별","AR 환경 탐지","항해 추적"]:["TERRAIN MAPPING","VESSEL ACQUISITION","SITUATIONAL AWARENESS","VOYAGE TRACKING"])[scene];
     ctx.save();ctx.font="600 "+Math.round(9.5*q)+"px system-ui";ctx.textAlign="left";ctx.textBaseline="middle";
     const barW=ctx.measureText(label).width+27*q;ctx.fillStyle="#071622d9";ctx.fillRect(8*q,8*q,barW,24*q);ctx.fillStyle="#65d4df";ctx.fillRect(8*q,8*q,2*q,24*q);ctx.fillStyle="#d0ecf1";ctx.fillText(label,17*q,20*q);
