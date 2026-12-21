@@ -5973,439 +5973,389 @@ function rwCreateIntroTwinModel() {
     }
     return {faces,edges,anchors,focus};
 }
-// Perspective camera: world yaw rotates the geometry, not a 2D ship image.
-function rwIntroTwinProjection(w,heroY,heroH,t) {
-    const cx=w*.5,cy=heroY+heroH*.43;
-    const scale=Math.min(w/8.12,heroH/5.10),distance=11.4,elev=.42;
-    const yaw=-.62+t*Math.PI*2/40,roll=.012*Math.sin(t*.5),pitch=.012*Math.sin(t*.4+.7),bob=.035*Math.sin(t*.7);
-    const c=Math.cos(yaw),s=Math.sin(yaw),ce=Math.cos(elev),se=Math.sin(elev);
-    function project(p,model=true){
-        let [x,y,z]=p;
-        if(model){
-            [x,y]=[x*Math.cos(pitch)-y*Math.sin(pitch),x*Math.sin(pitch)+y*Math.cos(pitch)];
-            [y,z]=[y*Math.cos(roll)-z*Math.sin(roll),y*Math.sin(roll)+z*Math.cos(roll)];
-            [x,z]=[x*c-z*s,x*s+z*c];y+=bob;
-        }
-        const depth=z*ce+y*se,screenY=z*se-y*ce,k=distance/(distance-depth);
-        return {x:cx+x*scale*k,y:cy+screenY*scale*k,d:depth,k};
-    }
-    return {cx,cy,scale,project,yaw};
-}
-// Read the real boot checklist; labels are themed views of datasets, not independent health tests.
-function rwIntroTwinStage(monitor,steps,t,origin=0) {
-    const state=monitor?.dataset?.state||"initializing";
-    const phase=Math.max(0,t-origin);
-    const core=["NAVIGATION","PROPULSION","TRIM_BALANCE"];
-    const all=["NAVIGATION","CONTROL_CORE","PROPULSION","TRIM_BALANCE","LOGBOOK"];
-    if(state==="failed"){
-        const index=steps.findIndex(e=>e?.classList?.contains("failed"));
-        return {key:index===2?"LOGBOOK":"CONTROL_CORE",status:"SYNC FAILED",failed:true,ready:false,cycle:phase%1.55};
-    }
-    if(state==="ready")return {key:all[Math.floor(phase/5)%all.length],status:"SYNC COMPLETE",ready:true,cycle:phase%5};
-    const active=steps.findIndex(e=>e?.classList?.contains("active"));
-    if(active===2)return {key:"LOGBOOK",status:"SYNCING",cycle:phase%1.55};
-    if(active===1)return {key:core[Math.floor(phase/4)%core.length],status:"SYNCING",cycle:phase%4};
-    return {key:"CONTROL_CORE",status:"INITIALIZING",cycle:phase%1.55};
-}
-// River scenery is illustrative geometry, never geographic or sensor data.
-function rwDrawIntroRiver(ctx,path,project,groundY,yaw,t){
-    const water=(x,z)=>project([x,groundY+.045*Math.sin(x*1.8+t*.55+z*.67)+.018*Math.sin(x*3.1-z*1.4+t*.65),z],false);
-    const tau=Math.PI*2,wrap=(a,b)=>((a%b)+b)%b;
-    const shore=(x,side)=>side*(2.94+.20*Math.sin(x*.72+side*.7)+.13*Math.sin(x*1.47+2));
-    // Terrain stays in world coordinates while the vessel's display model yaws.
-    // The near bank is intentionally lower so the view onto the river remains open.
-    for(const side of [-1,1]){
-        const terrain=(x,k)=>{
-            const z=shore(x,side)+side*k*.62;
-            const crest=(.45+.95*(.5+.5*Math.sin(x*.76+k*.63))+.30*(.5+.5*Math.sin(x*1.7-k*.45)))*(.28+.72*Math.min(1,Math.abs(x)/3.4));
-            const relief=(side<0?1.80:.50)*Math.min(1,k*.30)*crest;
-            return project([x,groundY+relief,z],false);
-        };
-        for(let k=0;k<5;k++){
-            const pts=Array.from({length:36},(_,i)=>terrain(-7+i*.40,k));
-            path(pts,k===0?"#42a8ba38":"#367f9824",k===0?.95:.55);
-        }
-        for(let x=-7;x<=7;x+=.40){
-            const a=terrain(x,0),b=terrain(x,1),c=terrain(x,2),d=terrain(x,3),e=terrain(x,4);
-            path([a,b,c,d,e],"#347b952b",.6);
-            path([a,terrain(x+.40,1),c,terrain(x+.40,3),e],"#2d637d1b",.5);
-        }
-    }
-    // Wave mesh, with travelling phase in the longitudinal river direction.
-    for(let j=0;j<=17;j++){
-        const z=-2.65+j*5.3/17;
-        path(Array.from({length:38},(_,i)=>water(-7+i*14/37,z)),j%4===0?"#469eaf29":"#32789120",j%4===0?.78:.55);
-    }
-    for(let i=0;i<=32;i++){
-        const x=-7+i*14/32;
-        path(Array.from({length:18},(_,j)=>water(x,-2.65+j*5.3/17)),i%4===0?"#418ba328":"#2b69851c",.55);
-    }
-    // Subtle cross-grid intersections give the projection a measured technical surface.
-    for(let i=0;i<22;i++){
-        const u=-6.6+(i%11)*1.28,z=(i<11?-1:1)*2.3;
-        const p=water(u,z);
-        ctx.globalAlpha=.21;path([{x:p.x-1.8,y:p.y},{x:p.x+1.8,y:p.y}],"#75bacc",.7);
-    }
-    ctx.globalAlpha=1;
-    // Small independent stream elements travel downstream rather than flicker in place.
-    for(let i=0;i<14;i++){
-        const v=.22+(i*7%11)*.02,x=7-wrap(i*3.17+t*v,14),z=-2.4+(i*.61803398875%1)*4.8;
-        const a=water(x,z),b=water(x+.19+(i%4)*.07,z+.025*Math.sin(t+i));
-        ctx.globalAlpha=.22;
-        path([a,b],"#6cdbeb",.7);
-    }
-    ctx.globalAlpha=1;
-    // V-shaped wake is tied to the model's stern and rotates with its holographic yaw;
-    // its phase travels aft but the surrounding river/shore stays fixed.
-    const co=Math.cos(yaw),si=Math.sin(yaw);
-    const wakePoint=(d,side,k)=>{
-        const x=-3.13-d,z=side*(.55+d*.43+.08*Math.sin(d*5-t*3.1+k));
-        return project([x*co-z*si,groundY+.035*Math.sin(d*5-t*3.1+k),x*si+z*co],false);
-    };
-    for(const side of [-1,1]){
-        for(let k=0;k<3;k++){
-            const p=.5+.5*Math.sin(t*1.5+k*1.1),start=.08+k*.11;
-            const points=Array.from({length:15},(_,j)=>wakePoint(start+j*.15,side,k));
-            ctx.globalAlpha=(.23-k*.055)*(.9+.1*p);path(points,"#77dbe6",k===0?1.05:.65);
-        }
-        for(let k=0;k<5;k++){
-            const d=wrap(t*.62+k*.44,2.2);
-            ctx.globalAlpha=.18*(1-d/2.2);
-            path([wakePoint(d,side,0),wakePoint(d+.13,side,0)],"#b4faff",1.2);
-        }
-    }
-    ctx.globalAlpha=1;
-}
-function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
-    if(w<2||heroH<2)return;
-    const tau=Math.PI*2,q=Math.max(.72,Math.min(1.2,w/390)),{cx,cy,scale,project,yaw}=rwIntroTwinProjection(w,heroY,heroH,t);
-    const bg=ctx.createRadialGradient(cx,cy,scale*.25,cx,cy,Math.max(w*.75,h*.60));
-    bg.addColorStop(0,"#10374b");bg.addColorStop(.43,"#0a2132");bg.addColorStop(1,"#071421");
-    ctx.clearRect(0,0,w,h);ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
-    ctx.save();ctx.beginPath();ctx.rect(0,heroY,w,heroH);ctx.clip();
-    const path=(pts,stroke,width=1,fill=null,closed=false)=>{
-        if(!pts.length)return;ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);
-        for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i].x,pts[i].y);
-        if(closed)ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}
-        if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
-    };
-    const groundY=-1.18,ground=p=>project([p[0],groundY,p[1]],false);
-    const groundArc=(r,a=0,b=tau,steps=56)=>Array.from({length:steps+1},(_,i)=>{const k=a+(b-a)*i/steps;return ground([r*Math.cos(k),r*Math.sin(k)]);});
-    // Simulated terrain and moving water take the place of the static flat grid.
-    rwDrawIntroRiver(ctx,path,project,groundY,yaw,t);
-    // The scan remains a distinct, stable reference plane above the moving mesh.
-    for(const r of [.85,1.52,2.25,2.75])path(groundArc(r),r===2.75?"#56dceb50":"#337b9133",r===2.75?1.05:.7);
-    for(let k=0;k<48;k++){
-        const a=k*tau/48,len=k%6===0?.15:.065;
-        path([ground([(2.75-len)*Math.cos(a),(2.75-len)*Math.sin(a)]),ground([2.75*Math.cos(a),2.75*Math.sin(a)])],"#74c8d535",.65);
-    }
-    // Faint upward projection rays make the physical gap under the hull visible.
-    for(const x of [-1.7,0,1.7]){
-        const lo=project([x,groundY,0],false),hi=project([x,.6,0],false);
-        const g=ctx.createLinearGradient(lo.x,lo.y,hi.x,hi.y);g.addColorStop(0,"#63dce438");g.addColorStop(1,"#63dce400");
-        path([lo,hi],g,1.4);
-    }
-    // Technical viewport border, side rulers and angle readouts are tied to visual parameters.
-    const L=7*q,R=w-7*q,T=heroY+5*q,B=heroY+heroH-5*q;
-    ctx.globalAlpha=.35;
-    for(const [x,y,dx,dy] of [[L,T,1,1],[R,T,-1,1],[L,B,1,-1],[R,B,-1,-1]]){
-        path([{x,y:y+dy*12*q},{x,y},{x:x+dx*16*q,y}],"#83d5e2",.8);
-    }
-    for(let k=1;k<14;k++){
-        const y=T+(B-T)*k/14,n=k%4===0?6*q:3*q;
-        path([{x:L,y},{x:L+n,y}],"#44798c",.65);
-        path([{x:R,y},{x:R-n,y}],"#44798c",.65);
-    }
-    ctx.globalAlpha=1;
-    // Paint target-specific surfaces in warm amber, solid enough to identify the inspected component.
-    const focus=model.focus[stage.key]||model.focus.CONTROL_CORE;
-    const focusRGB=stage.failed?"255,105,85":"255,157,58",focusStroke=stage.failed?"#ff9c89":"#ffb05d";
-    const pulseFocus=1;
-    const polys=model.faces.map((face,i)=>{const pts=face.p.map(v=>project(v));return {pts,kind:face.kind,active:focus.faces.has(i),d:pts.reduce((a,p)=>a+p.d,0)/pts.length};}).sort((a,b)=>a.d-b.d);
-    for(const f of polys){
-        const near=Math.max(0,Math.min(1,(f.d+3.8)/7.6));
-        const fill=f.active?"rgba("+focusRGB+","+((.26+near*.24)*pulseFocus)+")":f.kind==="hull"?"rgba(12,54,73,"+(.11+near*.25)+")":"rgba(26,95,116,"+(.12+near*.24)+")";
-        path(f.pts,f.active?focusStroke:null,f.active?.85*q:0,fill,true);
-    }
-    const segments=model.edges.map((e,i)=>{const a=project(e.a),b=project(e.b);return {a,b,d:(a.d+b.d)*.5,major:e.major,active:focus.edges.has(i)};}).sort((a,b)=>a.d-b.d);
-    for(const e of segments){
-        if(e.active)continue;
-        const near=Math.max(0,Math.min(1,(e.d+3.8)/7.6));
-        ctx.globalAlpha=(e.major?.38:.09)+near*(e.major?.48:.28);
-        path([e.a,e.b],e.major?"#a3f4fa":"#5dcbdf",e.major?1.08*q:.63*q);
-    }
-    ctx.globalAlpha=.91*pulseFocus;
-    for(const e of segments)if(e.active)path([e.a,e.b],focusStroke,e.major?1.45*q:.95*q);
-    ctx.globalAlpha=1;
-    // Actual cross-section of the wireframe at a moving model-space scan height.
-    const scanY=.2-.92*Math.cos(t*Math.PI*2/10),scanEdges=[];
-    for(const f of model.faces){
-        const pts=[];
-        for(let i=0;i<f.p.length;i++){
-            const a=f.p[i],b=f.p[(i+1)%f.p.length];
-            if((a[1]<scanY&&b[1]>=scanY)||(b[1]<scanY&&a[1]>=scanY)){
-                const r=(scanY-a[1])/(b[1]-a[1]);pts.push(project([a[0]+(b[0]-a[0])*r,scanY,a[2]+(b[2]-a[2])*r]));
-            }
-        }
-        if(pts.length>=2)scanEdges.push(pts);
-    }
-    ctx.save();ctx.shadowColor="#a29df7";ctx.shadowBlur=2*q;ctx.globalAlpha=.78;
-    for(const pts of scanEdges)path(pts,"#c4baff",1.35*q);
-    ctx.restore();
-    // One anchored annotation at a time. It follows the actual projected model vertex.
-    const labels=language==="ko"?{NAVIGATION:"항법 시스템",CONTROL_CORE:"제어 코어",PROPULSION:"추진 시스템",TRIM_BALANCE:"균형 제어",LOGBOOK:"항해 기록"}:{NAVIGATION:"NAVIGATION",CONTROL_CORE:"CONTROL CORE",PROPULSION:"PROPULSION",TRIM_BALANCE:"TRIM & BALANCE",LOGBOOK:"LOGBOOK"};
-    const statusLabels={"SYNC FAILED":"동기화 실패","SYNC COMPLETE":"동기화 완료","SYNCING":"동기화 중","INITIALIZING":"초기화 중"};
-    const status=(stage.ready?"✓ ":"")+(language==="ko"?(statusLabels[stage.status]||stage.status):stage.status);
-    const anchor=project(model.anchors[stage.key]||model.anchors.CONTROL_CORE);
-    const tone=stage.failed?"#ffa98c":"#ffb05d";
-    const opacity=1;
-    const font=Math.max(9,10*q),label=labels[stage.key]||"CONTROL CORE";
-    ctx.font="700 "+font+"px system-ui";const labelW=ctx.measureText(label).width;
-    const right=false;
-    const boxW=Math.max(132*q,labelW+18*q,ctx.measureText(status).width+18*q);
-    const boxH=29*q,boxX=right?w-boxW-9*q:9*q;
-    // Keep annotations near the top of the hero so they cannot obscure the boot checklist.
-    const boxY=heroY+8*q,endX=right?boxX:boxX+boxW,elbowY=boxY+boxH*.5;
-    ctx.save();ctx.globalAlpha=opacity;
-    ctx.beginPath();ctx.arc(anchor.x,anchor.y,5*q,0,tau);ctx.strokeStyle=tone;ctx.lineWidth=1;ctx.stroke();
-    ctx.beginPath();ctx.arc(anchor.x,anchor.y,2*q,0,tau);ctx.fillStyle=tone;ctx.fill();
-    path([anchor,{x:anchor.x+(right?14:-14)*q,y:elbowY},{x:endX,y:elbowY}],tone,.85);
-    ctx.fillStyle="#091c2ce8";ctx.fillRect(boxX,boxY,boxW,boxH);
-    ctx.strokeStyle=stage.failed?"#ab6653":"#c88748";ctx.lineWidth=.75;ctx.strokeRect(boxX,boxY,boxW,boxH);
-    ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillStyle="#d6f7fa";ctx.font="700 "+font+"px system-ui";ctx.fillText(label,boxX+8*q,boxY+9*q);
-    ctx.fillStyle=stage.ready?"#82e7c2":tone;ctx.font="600 "+Math.max(8,8.5*q)+"px system-ui";ctx.fillText(status,boxX+8*q,boxY+21*q);
-    ctx.restore();
-    ctx.restore();
-}
 
-// Intro indicators use exactly the existing computed values and never initiate requests.
-const rwIntroMetricSpec=[
-    {key:"riverHealth",en:"RIVER",ko:"리버",title:"River Health",koTitle:"리버 헬스",max:100,decimals:0,suffix:""},
-    {key:"boatHealth",en:"BOAT",ko:"선체",title:"Boat Health",koTitle:"보트 헬스",max:100,decimals:0,suffix:""},
-    {key:"enginePower",en:"ENGINE",ko:"엔진",title:"Engine Power ratio (target 100%)",koTitle:"엔진 출력 비율 (목표 100%)",max:150,decimals:1,suffix:"%"},
-    {key:"trimBalance",en:"TRIM",ko:"균형",title:"Trim Balance",koTitle:"트림 밸런스",max:100,decimals:0,suffix:""}
-];
-function rwIntroMetricsSnapshot(calc,ready){
-    return rwIntroMetricSpec.map(m=>ready&&typeof calc?.[m.key]==="number"&&Number.isFinite(calc[m.key])?calc[m.key]:null);
+// Original illustrative voyage world. All geography, weather and sensor effects are simulated.
+const RW_VOYAGE_TAU=Math.PI*2;
+const rwVClamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const rwVMix=(a,b,t)=>a+(b-a)*t;
+const rwVSmooth=x=>{x=rwVClamp(x);return x*x*(3-2*x)};
+const rwVWrap=(n,m)=>((n%m)+m)%m;
+function rwVoyageRiver(z){return 8.6*Math.sin(z*.052)+3.0*Math.sin(z*.108+.8);}
+function rwVoyageWidth(z){return 6.5+.8*Math.sin(z*.082)+.65*Math.cos(z*.041+.6);}
+function rwVoyageBank(z,side){return rwVoyageRiver(z)+side*(rwVoyageWidth(z)+.55*Math.sin(z*.17+side*2));}
+function rwVoyageHeight(z,side,d){
+    if(d<=0)return 0;
+    const ridge=5.5+3.3*Math.sin(z*.105+side*1.6)+2.6*Math.sin(z*.046-side*2.2);
+    const rise=1-Math.exp(-d*.105);
+    const detail=Math.sin(z*.26+d*.31+side)*.75+Math.sin(d*.53-z*.16)*.6+Math.sin(d*.19+z*.083)*2.1;
+    return Math.max(.04,rise*(ridge+4.0+detail)*1.43+d*.075);
 }
-function rwPaintIntroMetrics(nodes,values,language,stage,ready){
-    nodes.forEach((node,i)=>{
-        if(!node)return;
-        const spec=rwIntroMetricSpec[i],v=values[i],valid=v!==null&&Number.isFinite(v);
-        const label=language==="ko"?spec.ko:spec.en,title=language==="ko"?spec.koTitle:spec.title;
-        const waiting=stage.failed?(language==="ko"?"실패":"FAIL"):ready?(language==="ko"?"없음":"N/A"):(language==="ko"?"대기":"WAIT");
-        const value=valid?v.toFixed(spec.decimals)+spec.suffix:waiting;
-        const percentage=valid?Math.max(0,Math.min(100,v/spec.max*100)):0;
-        const labelEl=node.querySelector(".rw-intro-metric-label"),valueEl=node.querySelector(".rw-intro-metric-value");
-        if(labelEl&&labelEl.textContent!==label)labelEl.textContent=label;
-        if(valueEl&&valueEl.textContent!==value)valueEl.textContent=value;
-        const bar=percentage.toFixed(1)+"%";
-        if(node.style.getPropertyValue("--rw-meter-fill")!==bar)node.style.setProperty("--rw-meter-fill",bar);
-        if(node.title!==title)node.title=title;
-        node.classList.toggle("unavailable",!valid);
-        node.classList.toggle("pending",!valid&&!ready&&!stage.failed);
-        node.classList.toggle("failed",!valid&&stage.failed);
-    });
+function rwVoyageSurface(x,z){
+    const side=x<rwVoyageRiver(z)?-1:1,d=side*(x-rwVoyageBank(z,side));
+    return d>0?rwVoyageHeight(z,side,d):0;
+}
+function rwVoyagePose(t){
+    const z=15+t*1.30,x=rwVoyageRiver(z),heading=Math.atan2(rwVoyageRiver(z+.15)-rwVoyageRiver(z-.15),.30);
+    return {x,z,heading,s:Math.sin(heading),c:Math.cos(heading)};
+}
+function rwVoyageCamera(t,w,h,pose){
+    const phase=rwVWrap(t,24),keys=[
+        [0,23,42,-38,20],[3,16,38,-35,19],[5,11,21,-23,10],
+        [8,7,14,-17,6],[10,5.5,7.1,-10.0,.55],[14,7.2,7.8,-10.4,.6],
+        [17,-2,10,-16,9],[20,-7,12,-20,12],[24,23,42,-38,20]
+    ];
+    let idx=0;while(idx<keys.length-2&&phase>keys[idx+1][0])idx++;
+    const a=keys[idx],b=keys[idx+1],p=rwVSmooth((phase-a[0])/(b[0]-a[0]));
+    const [side,elev,behind,ahead]=a.slice(1).map((v,i)=>rwVMix(v,b[i+1],p));
+    const origin=[pose.x+side*pose.c+behind*pose.s,elev,pose.z-side*pose.s+behind*pose.c];
+    const target=[pose.x+ahead*pose.s,.25,pose.z+ahead*pose.c];
+    const norm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)};
+    const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+    const forward=norm(target.map((v,i)=>v-origin[i])),right=norm(cross([0,1,0],forward)),up=cross(forward,right);
+    const focal=Math.min(h*1.13,w*1.50),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    const viewCache=new WeakMap();function view(v){let r=viewCache.get(v);if(r)return r;const x=v[0]-origin[0],y=v[1]-origin[1],z=v[2]-origin[2];r=[x*right[0]+y*right[1]+z*right[2],x*up[0]+y*up[1]+z*up[2],x*forward[0]+y*forward[1]+z*forward[2]];viewCache.set(v,r);return r;}
+    function project(v){return {x:w*.5+v[0]*focal/v[2],y:h*.49-v[1]*focal/v[2],d:v[2]};}
+    function clip(vs,closed){
+        const vv=vs.map(view),out=[],near=.65;
+        if(closed){
+            for(let i=0;i<vv.length;i++){
+                const a=vv[i],b=vv[(i+1)%vv.length],ai=a[2]>=near,bi=b[2]>=near;
+                if(ai)out.push(a);
+                if(ai!==bi){const k=(near-a[2])/(b[2]-a[2]);out.push(a.map((v,j)=>rwVMix(v,b[j],k)));}
+            }
+        }else{
+            if(vv.length!==2)return [];
+            const [a,b]=vv,ai=a[2]>=near,bi=b[2]>=near;if(!ai&&!bi)return [];
+            if(ai)out.push(a);
+            if(ai!==bi){const k=(near-a[2])/(b[2]-a[2]);out.push(a.map((v,j)=>rwVMix(v,b[j],k)));}
+            if(bi)out.push(b);
+        }
+        return out.map(project);
+    }
+    return {origin,view,project,clip,phase,ar:rwVSmooth((phase-7.8)/2.3)*(1-rwVSmooth((phase-15.5)/2.5)),scene:phase<5?0:phase<10?1:phase<17?2:3};
+}
+function rwCreateVoyageWeather(){
+    const kinds=["CLEAR","CLOUD","RAIN","WIND","SNOW","STORM","FOG"];
+    let current=kinds[Math.floor(Math.random()*kinds.length)],last=current,nextChange=13+Math.random()*9,changed=-9,lightning=-100;
+    return t=>{
+        if(t>=nextChange){last=current;const pick=kinds.filter(k=>k!==current);current=pick[Math.floor(Math.random()*pick.length)];changed=t;nextChange=t+15+Math.random()*12;}
+        const fade=rwVSmooth((t-changed)/3.2);
+        if(current==="STORM"&&t-lightning>8&&Math.random()<.008)lightning=t;
+        return {kind:current,last,fade,flash:current==="STORM"?Math.max(0,1-(t-lightning)/.9):0};
+    };
+}
+// Cache static terrain geometry and true elevation contours; only the camera and effects change per frame.
+let rwVoyageTerrainCache=null;
+function rwVoyageTerrain(zs){
+    const id=zs[0]+":"+zs.length;if(rwVoyageTerrainCache?.id===id)return rwVoyageTerrainCache.list;
+    const ds=[0,1.1,2.6,4.6,7.3,10.8,15.4,21.2,28.7,38.5,52,70],levels=Array.from({length:22},(_,i)=>(i+1)*.88),list=[];
+    function vertex(z,side,d){return [rwVoyageBank(z,side)+side*d,rwVoyageHeight(z,side,d),z];}
+    function tri(v){
+        const center=[(v[0][0]+v[1][0]+v[2][0])/3,(v[0][1]+v[1][1]+v[2][1])/3,(v[0][2]+v[1][2]+v[2][2])/3];
+        const a=v[1].map((x,i)=>x-v[0][i]),b=v[2].map((x,i)=>x-v[0][i]),n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],ln=Math.hypot(...n)||1;
+        const light=rwVClamp(Math.abs((n[0]*.52+n[1]*.78+n[2]*.32)/ln),.1,1),lo=Math.min(v[0][1],v[1][1],v[2][1]),hi=Math.max(v[0][1],v[1][1],v[2][1]),contours=[];
+        for(let k=0;k<levels.length;k++){
+            const y=levels[k];if(y<=lo||y>=hi)continue;const xy=[];
+            for(let j=0;j<3;j++){const a=v[j],b=v[(j+1)%3];if((a[1]<=y&&b[1]>y)||(b[1]<=y&&a[1]>y)){const r=(y-a[1])/(b[1]-a[1]);xy.push(a.map((v,i)=>rwVMix(v,b[i],r)));}}
+            if(xy.length===2)contours.push({a:xy[0],b:xy[1],amber:k===6||k===12||k===18});
+        }
+        list.push({v,center,light,contours});
+    }
+    for(const side of [-1,1]){
+        const rows=zs.map(z=>ds.map(d=>vertex(z,side,d)));
+        for(let i=0;i<rows.length-1;i++)for(let j=0;j<ds.length-1;j++){
+            const a=rows[i][j],b=rows[i+1][j],c=rows[i+1][j+1],d=rows[i][j+1];
+            if((i+j)%2){tri([a,b,d]);tri([b,c,d]);}else{tri([a,b,c]);tri([a,c,d]);}
+        }
+    }
+    rwVoyageTerrainCache={id,list};return list;
+}
+function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
+    if(w<2||h<2)return;
+    const pose=rwVoyagePose(t),camera=rwVoyageCamera(t,w,h,pose),{phase,ar,scene}=camera;
+    const q=rwVClamp(w/390,.72,1.35),z0=Math.floor((Math.min(camera.origin[2],pose.z)-15)/3.8)*3.8,z1=pose.z+170;
+    const level=(kind)=>((weather.kind===kind?weather.fade:0)+(weather.last===kind?1-weather.fade:0));
+    const clouds=level("CLOUD")+.65*level("STORM")+.45*level("FOG"),fog=level("FOG")*.38+level("STORM")*.12+level("SNOW")*.06;
+    const sky=ctx.createLinearGradient(0,0,0,h);sky.addColorStop(0,"#0c232f");sky.addColorStop(.43,"#0b1c2a");sky.addColorStop(1,"#06121d");ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
+    const horizon=ctx.createRadialGradient(w*.58,h*.13,0,w*.58,h*.13,Math.max(w,h)*.65);
+    horizon.addColorStop(0,"#48788938");horizon.addColorStop(1,"#06202c00");ctx.fillStyle=horizon;ctx.fillRect(0,0,w,h);
+    const visible=p=>{if(p.length<2)return false;let l=Infinity,r=-Infinity,u=Infinity,b=-Infinity;for(const v of p){l=Math.min(l,v.x);r=Math.max(r,v.x);u=Math.min(u,v.y);b=Math.max(b,v.y);}return r>=-3&&l<=w+3&&b>=-3&&u<=h+3;};
+    const draw=(p,stroke,width=1,fill=null,closed=false)=>{
+        if(p.length<2||!visible(p))return;ctx.beginPath();ctx.moveTo(p[0].x,p[0].y);
+        for(let i=1;i<p.length;i++)ctx.lineTo(p[i].x,p[i].y);
+        if(closed)ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
+    };
+    const segment=(a,b,col,weight=.75)=>draw(camera.clip([a,b],false),col,weight);
+    const curve=(pts,col,weight=.75)=>{
+        const path=[];for(const a of pts){
+            const v=camera.view(a);if(v[2]<.65){if(path.length>1)draw(path,col,weight);path.length=0;continue;}
+            path.push(camera.project(v));
+        }if(path.length>1)draw(path,col,weight);
+    };
+    const point=(a)=>{const v=camera.view(a);return v[2]>.65?camera.project(v):null};
+    const terrain=[],water=[],zs=[];
+    for(let z=z0;z<=z1;z+=3.8)zs.push(z);
+    // World-space river surface. The lines and wake flow in world coordinates.
+    for(let i=0;i<zs.length-1;i++){
+        const z=zs[i],n=zs[i+1];
+        const xyz=[[rwVoyageBank(z,-1),0,z],[rwVoyageBank(z,1),0,z],[rwVoyageBank(n,1),0,n],[rwVoyageBank(n,-1),0,n]];
+        const pts=camera.clip(xyz,true);if(pts.length>=3&&visible(pts))water.push({pts,d:pts.reduce((a,b)=>a+b.d,0)/pts.length});
+    }
+    water.sort((a,b)=>b.d-a.d);
+    for(const p of water){const f=rwVClamp(p.d/150),v=Math.round(22+f*7);draw(p.pts,null,0,"rgb(7,"+v+","+(v+12)+")",true);}
+    // Fine navigational grid follows the curvature of the same channel.
+    for(let k=-5;k<=5;k++){
+        curve(zs.map(z=>[rwVoyageRiver(z)+rwVoyageWidth(z)*k/5.5,.012,z]),k===0?"#3e879a54":"#31667b38",.56*q);
+    }
+    for(const z of zs){const a=rwVoyageBank(z,-1),b=rwVoyageBank(z,1);segment([a,.02,z],[b,.02,z],"#2a617945",.53*q);}
+    // Broad terrain composed of solid depth-shaded triangles, with contour segments on the same surfaces.
+    const sweepZ=pose.z-18+phase*20;
+    const pulseAge=rwVWrap(t,3.2),pulseOrigin=rwVoyagePose(Math.max(0,t-pulseAge)),pulseR=.9+pulseAge*6.8;
+    for(const m of rwVoyageTerrain(zs)){
+        const pts=camera.clip(m.v,true);if(pts.length<3||!visible(pts))continue;
+        const d=pts.reduce((a,b)=>a+b.d,0)/pts.length,center=m.center;
+        const pulse=ar*Math.max(0,1-Math.abs(Math.hypot(center[0]-pulseOrigin.x,center[2]-pulseOrigin.z)-pulseR)/3.1);
+        const scan=scene===0?.8*Math.max(0,1-Math.abs(center[2]-sweepZ)/8):0;
+        terrain.push({pts,d,light:m.light,glow:Math.max(pulse,scan),contours:m.contours});
+    }
+    terrain.sort((a,b)=>b.d-a.d);
+    for(const o of terrain){
+        const f=rwVClamp((o.d-15)/145),l=o.light,near=1-f,g=o.glow;
+        const fill="rgb("+Math.round(7+l*14+g*13)+","+Math.round(18+l*25+g*12)+","+Math.round(27+l*32+g*2)+")";
+        draw(o.pts,"rgba(57,137,164,"+(.10+.18*near)+")",.52*q,fill,true);
+        for(const c of o.contours){
+            const amber=g>.15||c.amber;
+            segment(c.a,c.b,amber?"rgba(232,176,87,"+(.25+near*.33+g*.32)+")":"rgba(80,190,210,"+(.24+near*.36)+")",amber?1.0*q:.76*q);
+        }
+    }
+    // Shoreline boundary and route spine, restrained but readable in the aerial scene.
+    for(const side of [-1,1])curve(zs.map(z=>[rwVoyageBank(z,side),.045,z]),"#64d3df8c",.98*q);
+    const rp=[];for(let z=pose.z+3.4;z<pose.z+126;z+=1.15)rp.push([rwVoyageRiver(z),.08,z]);
+    curve(rp,"#31859665",.95*q);ctx.save();ctx.shadowColor="#36c9e5";ctx.shadowBlur=4*q;const active=scene===0?Math.round(rwVMix(rp.length*.27,rp.length,rwVSmooth(phase/3.8))):rp.length;curve(rp.slice(0,active),"#44d8eaad",1.65*q);ctx.restore();
+    // Water vectors drift continuously with the vessel and weather.
+    const wind=level("WIND")+.65*level("STORM");
+    for(let j=0;j<68;j++){
+        const z=pose.z-34+rwVWrap(j*7.19-t*(.9+wind*.8),120),x=rwVoyageRiver(z)+((j*.61803398875)%1-.5)*rwVoyageWidth(z)*1.75;
+        const len=.38+(j%5)*.22,side=wind*.27*Math.sin(j);
+        segment([x,.037,z],[x+side,.037,z+len],"rgba(111,209,222,"+(.12+wind*.10)+")",.66*q);
+    }
+    // AR radar in the world plane, relative ticks rotate with the vessel heading.
+    function circle(cx,cz,r,y=.065){return Array.from({length:81},(_,i)=>{const a=i*RW_VOYAGE_TAU/80;return [cx+Math.sin(a)*r,y,cz+Math.cos(a)*r,];});}
+    if(ar>.01){
+        ctx.save();ctx.globalAlpha=ar;
+        for(const r of [2.3,3.75,5.2])curve(circle(pose.x,pose.z,r),"#50c3d68a",.72*q);
+        for(let i=0;i<72;i++){
+            const a=pose.heading+i*RW_VOYAGE_TAU/72,l=i%6===0?.38:.16;
+            segment([pose.x+Math.sin(a)*(5.2-l),.07,pose.z+Math.cos(a)*(5.2-l)],[pose.x+Math.sin(a)*5.2,.07,pose.z+Math.cos(a)*5.2],"#a1e9edb0",i%6===0?1.05*q:.62*q);
+        }
+        // North/east/south/west are absolute bearings; the zero/heading arrow follows the chosen course.
+        for(const [name,a] of [["N",0],["E",Math.PI/2],["S",Math.PI],["W",Math.PI*1.5]]){
+            const p=point([pose.x+Math.sin(a)*5.72,.15,pose.z+Math.cos(a)*5.72]);
+            if(p){ctx.font="700 "+Math.round(10*q)+"px system-ui";ctx.textAlign="center";ctx.fillStyle="#bcecf0";ctx.fillText(name,p.x,p.y);}
+        }
+        const f=[pose.x+pose.s*5.48,.08,pose.z+pose.c*5.48];
+        segment([pose.x+pose.s*3.4,.08,pose.z+pose.c*3.4],f,"#6df5eb",1.6*q);
+        const bearing=point([f[0],.18,f[2]]);if(bearing){ctx.font="700 "+Math.round(9*q)+"px monospace";ctx.fillStyle="#6df5eb";ctx.textAlign="center";ctx.fillText("000",bearing.x,bearing.y-3*q);}
+        const sweep=t*.59;segment([pose.x,.09,pose.z],[pose.x+Math.sin(sweep)*5.2,.09,pose.z+Math.cos(sweep)*5.2],"#b4baffad",1.2*q);
+        for(let k=0;k<2;k++){
+            const age=rwVWrap(t+k*1.6,3.2),origin=rwVoyagePose(Math.max(0,t-age)),r=.9+age*6.8;
+            const pts=circle(origin.x,origin.z,r).map(v=>[v[0],.10+rwVoyageSurface(v[0],v[2]),v[2]]);
+            curve(pts,"rgba(147,190,255,"+(.56*(1-age/3.2))+")",1.28*q);
+        }
+        for(let i=0;i<10;i++){
+            const a=i*2.39996,dist=3.5+(i%5)*1.8,x=pulseOrigin.x+Math.sin(a)*dist,z=pulseOrigin.z+Math.cos(a)*dist;
+            const delta=pulseR-dist;if(delta<0||delta>2.2)continue;
+            const p=point([x,rwVoyageSurface(x,z)+.15,z]);if(!p)continue;ctx.globalAlpha=ar*(1-delta/2.2);ctx.fillStyle="#f2ad66";ctx.fillRect(p.x-1.5*q,p.y-1.5*q,3*q,3*q);
+        }
+        ctx.restore();
+    }
+    // Wake generated behind the moving vessel, tied to the actual tangent and past positions.
+    for(const side of [-1,1])for(let k=0;k<4;k++){
+        const wake=[];for(let j=0;j<29;j++){const d=j*.43+.12,pp=rwVoyagePose(Math.max(0,t-d*.48));const offset=side*(.68+d*(.30+k*.055)+.08*Math.sin(d*3-t*1.9+k));
+            const zz=pp.z-pp.c*(2.8+d*.45),xx=pp.x-pp.s*(2.8+d*.45);
+            wake.push([xx+pp.c*offset,.05,zz-pp.s*offset]);}
+        curve(wake,"rgba(124,226,235,"+(.29-k*.048)+")",(k===0?1.45:.75)*q);
+    }
+    // Hull mesh, original Koru geometry, opaque enough to read against terrain; the lines maintain CAD identity.
+    const roll=.015*Math.sin(t*.75)+wind*.045*Math.sin(t*2.0),bob=.055*Math.sin(t*1.2);
+    function world([x,y,z]){const yy=y*Math.cos(roll)-z*Math.sin(roll),zz=y*Math.sin(roll)+z*Math.cos(roll);return [pose.x+pose.s*x+pose.c*zz,yy+.30+bob,pose.z+pose.c*x-pose.s*zz];}
+    const faces=model.faces.map(f=>{const pts=camera.clip(f.p.map(world),true);return {pts,kind:f.kind,d:pts.reduce((a,b)=>a+b.d,0)/(pts.length||1)};}).filter(f=>f.pts.length>=3).sort((a,b)=>b.d-a.d);
+    for(const f of faces)draw(f.pts,"#70b5c45c",.55*q,f.kind==="hull"?"#153e50e8":f.kind==="bridge"?"#183d4be9":"#255567ee",true);
+    const e=model.edges.map(v=>({pts:camera.clip([world(v.a),world(v.b)],false),major:v.major})).filter(v=>v.pts.length===2);
+    for(const v of e)draw(v.pts,v.major?"#a7eff4c5":"#6bcbdc5f",(v.major?1.14:.52)*q);
+    const a=world([-3.25,.18,-.63]),b=world([-3.25,.18,.63]);
+    ctx.save();ctx.shadowColor="#72efff";ctx.shadowBlur=5*q;segment(a,b,"#9af5f7",1.7*q);ctx.restore();
+    const shipLabel=point(world([-.4,1.5,0]));
+    if(shipLabel){
+        const p=point(world([-.4,.95,0]));ctx.save();ctx.strokeStyle="#8ae2e7";ctx.lineWidth=.8*q;
+        if(p&&scene===0){ctx.beginPath();ctx.arc(p.x,p.y,9*q,0,RW_VOYAGE_TAU);ctx.strokeStyle="#82e9ecaa";ctx.lineWidth=.85*q;ctx.stroke();} if(p&&scene<2){draw([p,{x:shipLabel.x+13*q,y:shipLabel.y-13*q},{x:shipLabel.x+29*q,y:shipLabel.y-13*q}],"#8ae2e7",.8*q);}
+        ctx.font="700 "+Math.round((scene===2?10:10.5)*q)+"px system-ui";ctx.textAlign=scene===2?"center":"left";ctx.fillStyle="#c5f5f6";ctx.shadowColor="#001724";ctx.shadowBlur=4;
+        ctx.fillText("RV KORU",Math.min(w-59*q,Math.max(5*q,shipLabel.x+(scene===2?0:31*q))),shipLabel.y-(scene===2?5:10)*q);ctx.restore();
+    }
+    // Atmospheric layers: independent visual simulation, nothing derived from the investment data.
+    if(clouds>.02){
+        for(let i=0;i<5;i++){
+            const cx=w*(rwVWrap(i*.277+t*.008,1.4)-.2),cy=h*(.11+i*.055),rx=w*(.13+(i%3)*.055);
+            const g=ctx.createRadialGradient(cx,cy,0,cx,cy,rx);g.addColorStop(0,"rgba(108,153,169,"+clouds*.095+")");g.addColorStop(1,"#7299a900");ctx.fillStyle=g;ctx.fillRect(cx-rx,cy-rx,rx*2,rx*2);
+        }
+    }
+    if(fog>.01){const g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,"rgba(86,132,145,"+fog+")");g.addColorStop(.62,"rgba(64,106,122,"+fog*.20+")");g.addColorStop(1,"#345e7400");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);}
+    const rain=level("RAIN")+level("STORM"),snow=level("SNOW");
+    for(let i=0;i<42;i++){
+        const x=rwVWrap(i*.61803398875+t*(.034+wind*.025),1)*w,y=rwVWrap(i*.371+t*(rain>.02?.69:.075),1)*h;
+        if(rain>.02){draw([{x,y},{x:x-4*q*(1+wind),y:y-12*q}],"rgba(154,207,225,"+(rain*(.15+(i%4)*.035))+")",.7*q);}
+        if(snow>.02){ctx.fillStyle="rgba(214,240,246,"+(snow*(.25+(i%4)*.08))+")";ctx.beginPath();ctx.arc(x,y,.55+(i%3)*.35,0,RW_VOYAGE_TAU);ctx.fill();}
+    }
+    if(wind>.02)for(let i=0;i<11;i++){
+        const x=rwVWrap(i*.372+t*.16,1)*w,y=h*(.25+(i*.618%1)*.62);
+        draw([{x,y},{x:x+13*q,y:y-3*q},{x:x+25*q,y:y-3*q}],"rgba(121,203,216,"+wind*.17+")",.7*q);
+    }
+    // Lightning is a single soft local illumination, not a repeated screen flash.
+    if(weather.flash>0&&level("STORM")>.1){
+        ctx.save();ctx.globalAlpha=weather.flash*level("STORM")*.55;const x=w*.79;
+        draw([{x:x+12*q,y:h*.02},{x:x-5*q,y:h*.12},{x:x+5*q,y:h*.12},{x:x-14*q,y:h*.24}],"#bbc8ee",1.3*q);ctx.restore();
+    }
+    const vignette=ctx.createRadialGradient(w*.5,h*.48,Math.min(w,h)*.25,w*.5,h*.48,Math.max(w,h)*.78);
+    vignette.addColorStop(0,"#030b1100");vignette.addColorStop(1,"#02091175");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
+    const label=(language==="ko"?["광역 지형 탐색","선체 식별","AR 환경 탐지","항해 추적"]:["TERRAIN MAPPING","VESSEL ACQUISITION","SITUATIONAL AWARENESS","VOYAGE TRACKING"])[scene];
+    ctx.save();ctx.font="600 "+Math.round(9.5*q)+"px system-ui";ctx.textAlign="left";ctx.textBaseline="middle";
+    const barW=ctx.measureText(label).width+27*q;ctx.fillStyle="#071622d9";ctx.fillRect(8*q,8*q,barW,24*q);ctx.fillStyle="#65d4df";ctx.fillRect(8*q,8*q,2*q,24*q);ctx.fillStyle="#d0ecf1";ctx.fillText(label,17*q,20*q);
+    ctx.font="500 "+Math.round(8.5*q)+"px monospace";ctx.textAlign="right";ctx.fillStyle="#9ac0cc";ctx.fillText("SIM",w-10*q,20*q);
+    for(let k=0;k<4;k++){ctx.fillStyle=k===scene?"#78e0e7":"#436579";ctx.fillRect(w/2-23*q+k*12*q,h-12*q,9*q,2*q);}
+    ctx.restore();
 }
 let rwIntroAnimation;
-function initRiverWatchIntro() {
+function initRiverWatchIntro(){
     const intro=document.getElementById("intro");
     if(!intro||intro.classList.contains("rw-intro-v2"))return;
-    intro.classList.remove("koru-intro","intro-screen");
-    intro.classList.add("rw-intro-v2");
+    intro.classList.remove("koru-intro","intro-screen");intro.classList.add("rw-intro-v2","rw-voyage-intro");
     intro.innerHTML=`
       <div class="rw-intro-shell">
-        <canvas class="rw-intro-art" aria-hidden="true"></canvas>
-        <div class="rw-intro-langs" role="group" aria-label="Language" data-rw-no-translate>
-          <button type="button" data-rw-lang="en" aria-label="English">EN</button>
-          <button type="button" data-rw-lang="ko" aria-label="한국어">KR</button>
+        <div class="rw-voyage-header">
+          <div class="rw-voyage-brand" data-rw-no-translate>
+            <img src="icons/koru-mark.svg" alt=""><div><h1>RiverWatch</h1><p>RV KORU <span>·</span> v2.0 <a class="rw-version-link" href="./legacy/v1.2/index.html">Classic v1.2</a></p></div>
+          </div>
+          <div class="rw-intro-langs" role="group" aria-label="Language" data-rw-no-translate>
+            <button type="button" data-rw-lang="en" aria-label="English">EN</button><button type="button" data-rw-lang="ko" aria-label="한국어">KR</button>
+          </div>
         </div>
-        <div class="rw-intro-identity" data-rw-no-translate>
-          <img src="icons/koru-mark.svg" alt="">
-          <div class="rw-intro-vessel">RV Koru</div>
-          <h1>RiverWatch</h1>
-          <div class="rw-intro-version"><i></i><span>v2.0</span><a class="rw-version-link" href="./legacy/v1.2/index.html">Classic v1.2</a><i></i></div>
+        <div class="rw-intro-hero" aria-hidden="true"><canvas class="rw-intro-art"></canvas></div>
+        <div class="rw-voyage-bottom">
+          <div id="bootMonitor" class="rw-intro-boot" aria-live="polite" data-state="initializing">
+            <div class="rw-intro-boot-label">BOOT SEQUENCE</div>
+            <div id="bootStepInit" class="rw-intro-step active"><span class="boot-mark">●</span><span class="rw-intro-step-label">INITIALIZING</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
+            <div id="bootStepCore" class="rw-intro-step pending"><span class="boot-mark">●</span><span class="rw-intro-step-label">SYNCING CORE DATA</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
+            <div id="bootStepLogbook" class="rw-intro-step pending"><span class="boot-mark">●</span><span class="rw-intro-step-label">SYNCING LOGBOOK</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
+            <div id="bootStepReady" class="rw-intro-step pending"><span class="boot-mark">●</span><span class="rw-intro-step-label">BRIDGE READY</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
+            <div id="bootFailureText" class="rw-intro-failure hidden">SYNC FAILED</div>
+            <button id="bootRetryBtn" class="rw-intro-retry" type="button" onclick="retryBoot()" disabled aria-disabled="true">↻ RETRY</button>
+          </div>
+          <button id="enterBridgeBtn" class="rw-intro-enter" type="button" onclick="showDashboard()" disabled><span>ENTER BRIDGE</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
-        <div class="rw-intro-hero" aria-hidden="true"></div>
-        <div class="rw-intro-metrics" data-rw-no-translate>
-          ${rwIntroMetricSpec.map(m=>'<div class="rw-intro-metric unavailable" title="'+m.title+'"><span class="rw-intro-metric-label">'+m.en+'</span><b class="rw-intro-metric-value">WAIT</b><i class="rw-intro-metric-bar" aria-hidden="true"></i></div>').join("")}
-        </div>
-        <div class="rw-intro-crew">
-          <div><span>Captain</span><b>NIMS</b></div>
-          <div><span>First Officer</span><b>ChatGPT</b></div>
-        </div>
-        <div class="rw-intro-philosophy"><p>Read the Wind.</p><p>Balance the Boat.</p><p>Stay the Course.</p></div>
-        <div id="bootMonitor" class="rw-intro-boot" aria-live="polite" data-state="initializing">
-          <div class="rw-intro-boot-label">BOOT SEQUENCE</div>
-          <div id="bootStepInit" class="rw-intro-step active"><span class="rw-intro-step-label">INITIALIZING</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
-          <div id="bootStepCore" class="rw-intro-step pending"><span class="rw-intro-step-label">SYNCING CORE DATA</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
-          <div id="bootStepLogbook" class="rw-intro-step pending"><span class="rw-intro-step-label">SYNCING LOGBOOK</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
-          <div id="bootStepReady" class="rw-intro-step pending"><span class="rw-intro-step-label">BRIDGE READY</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
-          <div id="bootFailureText" class="rw-intro-failure hidden">SYNC FAILED</div>
-          <button id="bootRetryBtn" class="rw-intro-retry" type="button" onclick="retryBoot()" disabled aria-disabled="true">↻ RETRY</button>
-        </div>
-        <button id="enterBridgeBtn" class="rw-intro-enter" type="button" onclick="showDashboard()" disabled><span>ENTER BRIDGE</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>`;
     const css=document.createElement("style");
     css.textContent=`
-#intro.rw-intro-v2{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;min-height:100vh!important;min-height:100svh!important;height:auto!important;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))!important;overflow:visible!important;position:relative!important;text-align:center;color:#eaf8ff;font-family:Arial,Helvetica,sans-serif;background:radial-gradient(ellipse at 50% 35%,#102739 0%,#081725 52%,#080f1a 100%)!important}
-#intro.rw-intro-v2.hidden{display:none!important}
-#intro.rw-intro-v2::before,#intro.rw-intro-v2::after{display:none!important}
-#intro.rw-intro-v2 .rw-intro-shell{width:min(100%,460px);min-width:0;position:relative;overflow:hidden;isolation:isolate;display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px 18px 18px;box-sizing:border-box;border:1px solid #365b6d;border-radius:18px;background:#081b2a;box-shadow:0 8px 28px #020a1466}
-#intro.rw-intro-v2 .rw-intro-art{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
-#intro.rw-intro-v2 .rw-intro-shell>:not(canvas){position:relative;z-index:1;width:100%;min-width:0}
-#intro.rw-intro-v2 .rw-intro-langs{position:absolute!important;top:10px;right:10px;width:auto!important;display:flex;gap:2px;padding:2px;border:1px solid #38586b;border-radius:7px;background:#102837;z-index:3!important}
-#intro.rw-intro-v2 .rw-intro-langs button{border:none;border-radius:4px;min-width:30px;height:27px;margin:0!important;padding:0 5px!important;box-shadow:none;background:none;color:#92aabb;font-size:11px;line-height:1;font-weight:750;cursor:pointer}
-#intro.rw-intro-v2 .rw-intro-langs button[aria-pressed=true]{background:#1a4052;color:#66e1f5}
-#intro.rw-intro-v2 .rw-intro-identity{display:flex;align-items:center;flex-direction:column;gap:3px;padding:1px 0 0;font-weight:700}
-#intro.rw-intro-v2 .rw-intro-identity img{width:clamp(54px,16vw,76px);height:clamp(54px,16vw,76px);object-fit:contain;filter:drop-shadow(0 0 12px #5cd8d02b);margin:0}
-#intro.rw-intro-v2 .rw-intro-vessel{font-size:14px;color:#9ebacb;font-weight:700;letter-spacing:.055em}
-#intro.rw-intro-v2 h1{font-family:inherit;font-size:clamp(32px,9.4vw,44px);line-height:1.02;letter-spacing:-.045em;color:#edfaff;font-weight:800;padding:0;margin:0}
-#intro.rw-intro-v2 .rw-intro-version{display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;font-weight:600;line-height:1.25;color:#82beca}
-#intro.rw-intro-v2 .rw-intro-version i{display:block;width:42px;height:1px;background:linear-gradient(90deg,transparent,#3d849b)}
-#intro.rw-intro-v2 .rw-intro-version i:last-child{transform:scaleX(-1)}
-#intro.rw-intro-v2 .rw-intro-hero{height:clamp(186px,52vw,246px);flex:none}
-#intro.rw-intro-v2 .rw-intro-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:-5px}
-#intro.rw-intro-v2 .rw-intro-metric{position:relative;display:flex;flex-direction:column;gap:3px;min-width:0;padding:6px 6px 5px;text-align:left;border:1px solid #295367;border-radius:6px;background:#0a1d2bd9;color:#8cebf0}
-#intro.rw-intro-v2 .rw-intro-metric-label{font-size:clamp(8px,2.2vw,10px);font-weight:700;line-height:1.1;letter-spacing:.025em;color:#a2becb;white-space:nowrap}
-#intro.rw-intro-v2 .rw-intro-metric-value{font-size:clamp(13px,3.65vw,17px);font-weight:700;line-height:1.15;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.025em;width:100%;text-align:right}
-#intro.rw-intro-v2 .rw-intro-metric-bar{position:relative;display:block;width:100%;height:3px;border-radius:4px;background:#224659;overflow:hidden}
-#intro.rw-intro-v2 .rw-intro-metric-bar::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--rw-meter-fill,0%);background:#6de9e8;border-radius:4px}
-#intro.rw-intro-v2 .rw-intro-metric:nth-child(2),#intro.rw-intro-v2 .rw-intro-metric:nth-child(4){color:#7de2ba}
-#intro.rw-intro-v2 .rw-intro-metric:nth-child(2) .rw-intro-metric-bar::after,#intro.rw-intro-v2 .rw-intro-metric:nth-child(4) .rw-intro-metric-bar::after{background:#76e4ba}
-#intro.rw-intro-v2 .rw-intro-metric:nth-child(3) .rw-intro-metric-bar::before{content:"";position:absolute;left:66.666%;top:0;bottom:0;width:1px;background:#dbf9ff;z-index:2}
-#intro.rw-intro-v2 .rw-intro-metric.unavailable{color:#6f8c9d}
-@media(max-width:360px){#intro.rw-intro-v2 .rw-intro-metric{padding:5px 4px 4px}}
-#intro.rw-intro-v2 .rw-intro-crew{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:0;border-top:1px solid #33556b99;border-bottom:1px solid #33556b99;padding:9px 0;background:#0a1d2bd9;border-radius:6px}
-#intro.rw-intro-v2 .rw-intro-crew>div{display:flex;flex-direction:column;align-items:center;gap:5px;line-height:1.12}
-#intro.rw-intro-v2 .rw-intro-crew>div+div{border-left:1px solid #33556b}
-#intro.rw-intro-v2 .rw-intro-crew span{color:#93b4c3;font-size:11px;font-weight:650}
-#intro.rw-intro-v2 .rw-intro-crew b{color:#e9f7fd;font-size:15px;font-weight:750}
-#intro.rw-intro-v2 .rw-intro-philosophy{font-size:clamp(15px,4.2vw,19px);font-weight:600;color:#dceef5;line-height:1.4;letter-spacing:-.02em;padding:1px 0}
-#intro.rw-intro-v2 .rw-intro-philosophy p{margin:0;padding:0}
-#intro.rw-intro-v2 .rw-intro-philosophy p:last-child{color:#88e1ec;font-weight:750}
-#intro.rw-intro-v2 .rw-intro-boot{border:1px solid #335769;border-radius:12px;background:#0a1c2bea;box-shadow:inset 0 0 20px #102e3e44;padding:9px 10px 7px;text-align:left}
-#intro.rw-intro-v2 .rw-intro-boot-label{color:#86b6c7;font-size:10px;font-weight:750;letter-spacing:.085em;margin:0 0 5px}
-#intro.rw-intro-v2 .rw-intro-step{display:grid;grid-template-columns:minmax(0,1fr) minmax(27px,25%) 19px;align-items:center;gap:8px;min-height:26px;border-top:1px solid #26445699;color:#7d96a9;font-size:clamp(10px,2.8vw,12px);font-weight:700;line-height:1.15}
-#intro.rw-intro-v2 .rw-intro-step-label{min-width:0;overflow-wrap:anywhere}
-#intro.rw-intro-v2 .rw-intro-meter{height:3px;display:block;border-radius:4px;position:relative;background:#294655;overflow:hidden}
-#intro.rw-intro-v2 .rw-intro-meter::after{position:absolute;content:"";inset:0;background:#54daec;transform:scaleX(0);transform-origin:left}
-#intro.rw-intro-v2 .rw-intro-step.done{color:#d8f1f4}
-#intro.rw-intro-v2 .rw-intro-step.done .rw-intro-meter::after{transform:scaleX(1);background:#55cdb4}
-#intro.rw-intro-v2 .rw-intro-step.active{color:#70e5fa}
-#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{transform:translateX(75%) scaleX(.25);animation:none}
-#intro.rw-intro-v2 .rw-intro-step.failed{color:#ffad91}
-#intro.rw-intro-v2 .rw-intro-step.failed .rw-intro-meter::after{background:#ff8f80;transform:scaleX(1)}
-#intro.rw-intro-v2 .rw-intro-step .boot-mark{display:flex!important;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;font-size:10px;line-height:1;color:#7395a7;border:1px solid #365368;margin:0;animation:none!important}
-#intro.rw-intro-v2 .rw-intro-step.done .boot-mark{color:#63e2bf;border-color:#50cfad;background:#17433c;animation:none!important}
-@keyframes rwTwinCheckIn{0%{transform:scale(.65);opacity:.4;box-shadow:0 0 0 0 #56ded555}60%{transform:scale(1.13);opacity:1;box-shadow:0 0 8px 2px #56ded555}100%{transform:scale(1);opacity:1;box-shadow:none}}
-#intro.rw-intro-v2 .rw-intro-step.done .rw-intro-meter::after{transition:transform .23s ease-out}
-#intro.rw-intro-v2 .rw-intro-step.active .boot-mark{color:#6de5fa;border-color:#60cce9}
-#intro.rw-intro-v2 .rw-intro-step.failed .boot-mark{color:#ffa28c;border-color:#d47d69}
-#intro.rw-intro-v2 .rw-intro-failure{color:#ffae91;font-size:12px;font-weight:700;padding:6px 0 2px;text-align:center}
-#intro.rw-intro-v2 .rw-intro-retry{width:100%;display:block;background:#2a2630;color:#ffc2a4;border:1px solid #a17060;padding:8px 0!important;border-radius:7px;margin:5px 0 0!important;font-size:12px;cursor:pointer}
-#intro.rw-intro-v2 .rw-intro-retry:disabled{display:none!important}
-#intro.rw-intro-v2 .rw-intro-enter{display:flex!important;align-items:center;justify-content:center;position:relative!important;gap:10px;height:48px;min-height:48px;border-radius:10px;margin:0!important;padding:0 14px!important;width:100%;font-size:16px;letter-spacing:.05em;font-weight:800;line-height:1.15;color:#cff9ff;border:1px solid #50cede;background:linear-gradient(180deg,#174a5f,#0c2738);box-shadow:inset 0 0 18px #41dded20;cursor:pointer}
-#intro.rw-intro-v2 .rw-intro-enter:not(:disabled){box-shadow:inset 0 0 18px #41dded24,0 0 12px #38d2e71e;color:#dffbff;overflow:hidden}
-#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,#8aeaff22 48%,transparent 64%);transform:translateX(-100%);animation:rwIntroReadyPass 1.4s ease-out 1 both;pointer-events:none}
-@keyframes rwIntroReadyPass{0%,25%{transform:translateX(-100%)}80%,100%{transform:translateX(100%)}}
-#intro.rw-intro-v2 .rw-intro-enter:disabled{color:#718d9e;background:#0f2534;border-color:#345366;cursor:wait;box-shadow:none}
-#intro.rw-intro-v2 .rw-intro-enter svg{width:20px;height:20px;flex:none}
-#intro.rw-intro-v2 button:focus-visible{outline:2px solid #76eafa;outline-offset:3px}
-@keyframes rwIntroLoad{0%{transform:translateX(-60%) scaleX(.35)}100%{transform:translateX(110%) scaleX(.35)}}
-@media(max-width:360px){#intro.rw-intro-v2 .rw-intro-shell{gap:8px;padding:13px 12px}#intro.rw-intro-v2 .rw-intro-langs{top:7px;right:7px}#intro.rw-intro-v2 .rw-intro-langs button{min-width:27px;height:25px}#intro.rw-intro-v2 .rw-intro-hero{height:166px}#intro.rw-intro-v2 .rw-intro-step{gap:5px}#intro.rw-intro-v2 .rw-intro-meter{height:3px}}
-@media(max-height:690px) and (max-width:640px){#intro.rw-intro-v2 .rw-intro-shell{gap:7px;padding-top:12px;padding-bottom:12px}#intro.rw-intro-v2 .rw-intro-identity img{width:51px;height:51px}#intro.rw-intro-v2 .rw-intro-hero{height:158px}#intro.rw-intro-v2 .rw-intro-crew{padding:6px 0}#intro.rw-intro-v2 .rw-intro-step{min-height:24px}#intro.rw-intro-v2 .rw-intro-enter{height:44px;min-height:44px}}
-@media(prefers-reduced-motion:reduce){#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{animation-duration:2s}#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{animation-duration:4.4s}}
-
-#intro.rw-intro-v2 .rw-intro-metric.unavailable .rw-intro-metric-value{color:#80a1b0;letter-spacing:.02em}
-#intro.rw-intro-v2 .rw-intro-metric.pending .rw-intro-metric-bar::after{width:0;animation:none}
-#intro.rw-intro-v2 .rw-intro-metric.failed .rw-intro-metric-value{color:#ffac90}
-
-/* Fit the intro within the mobile visual viewport, reserving the existing authentication footer. */
+#intro.rw-voyage-intro{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;position:relative!important;box-sizing:border-box!important;min-height:0!important;height:auto!important;padding:8px!important;overflow:visible!important;text-align:left;color:#e4f3f6;background:#07131e!important;font-family:Arial,Helvetica,sans-serif}
+#intro.rw-voyage-intro.hidden{display:none!important}
+#intro.rw-voyage-intro::before,#intro.rw-voyage-intro::after{display:none!important}
+#intro.rw-voyage-intro .rw-intro-shell{display:flex;flex-direction:column;width:min(100%,580px);min-width:0;max-width:100%;height:clamp(565px,calc(100vh - 70px),850px);height:clamp(565px,calc(100dvh - 70px),850px);overflow:hidden;isolation:isolate;background:#091923;border:1px solid #2e4c5c;border-radius:12px;box-shadow:0 10px 32px #03080d55;box-sizing:border-box}
+#intro.rw-voyage-intro .rw-voyage-header{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:12px 14px;flex:none;background:linear-gradient(120deg,#0e2634,#081821);border-bottom:1px solid #2a4e5d}
+#intro.rw-voyage-intro .rw-voyage-brand{display:flex;align-items:center;gap:8px;min-width:0}
+#intro.rw-voyage-intro .rw-voyage-brand img{width:37px;height:37px;object-fit:contain;flex:none;margin:0}
+#intro.rw-voyage-intro .rw-voyage-brand h1{margin:0;padding:0;font:750 clamp(19px,5.5vw,25px)/1.05 Arial,Helvetica,sans-serif;letter-spacing:-.035em;color:#e8f6fa;white-space:nowrap}
+#intro.rw-voyage-intro .rw-voyage-brand p{margin:3px 0 0;padding:0;font-size:10px;line-height:1.15;color:#8eb3c1;white-space:nowrap;letter-spacing:.025em}
+#intro.rw-voyage-intro .rw-voyage-brand p span{color:#4b8493}
+#intro.rw-voyage-intro .rw-version-link{font-size:9px;margin-left:4px;color:#8eafbb}
+#intro.rw-voyage-intro .rw-intro-langs{display:flex;align-items:center;gap:2px;border:1px solid #345260;border-radius:5px;background:#102430;padding:2px;flex:none}
+#intro.rw-voyage-intro .rw-intro-langs button{background:none;border:0;border-radius:3px;color:#8da7b5;min-width:27px;height:25px;padding:0 4px!important;margin:0!important;font:750 10px/1 Arial,sans-serif;box-shadow:none;cursor:pointer}
+#intro.rw-voyage-intro .rw-intro-langs button[aria-pressed=true]{color:#7ee1e9;background:#224454}
+#intro.rw-voyage-intro .rw-intro-hero{position:relative;display:block;flex:1 1 auto;min-height:160px;width:100%;overflow:hidden;background:radial-gradient(ellipse at center,#12354a,#06111b);border-bottom:1px solid #2e5867}
+#intro.rw-voyage-intro .rw-intro-art{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+#intro.rw-voyage-intro .rw-voyage-bottom{flex:none;padding:10px 13px 12px;background:linear-gradient(180deg,#0b202c,#081821);display:flex;flex-direction:column;gap:9px}
+#intro.rw-voyage-intro .rw-intro-boot{padding:0;margin:0;text-align:left}
+#intro.rw-voyage-intro .rw-intro-boot-label{font:700 10px/1.2 Arial,sans-serif;color:#8bb7c6;letter-spacing:.12em;display:flex;align-items:center;gap:10px;margin:0 0 5px}
+#intro.rw-voyage-intro .rw-intro-boot-label::after{content:"";height:1px;background:#2d4d5c;flex:1}
+#intro.rw-voyage-intro .rw-intro-step{display:grid;grid-template-columns:17px minmax(0,1fr) minmax(23px,28%);gap:9px;align-items:center;min-height:24px;font:650 11px/1.1 Arial,sans-serif;color:#718b9c;letter-spacing:.035em}
+#intro.rw-voyage-intro .rw-intro-step-label{overflow-wrap:anywhere}
+#intro.rw-voyage-intro .rw-intro-step .boot-mark{display:flex!important;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid #425e70;color:#5c7e8e;font:700 9px/1 system-ui;margin:0;animation:none!important}
+#intro.rw-voyage-intro .rw-intro-step.active{color:#b0eff4}
+#intro.rw-voyage-intro .rw-intro-step.active .boot-mark{border-color:#6ce2e9;color:#6ce2e9}
+#intro.rw-voyage-intro .rw-intro-step.done{color:#d7eaed}
+#intro.rw-voyage-intro .rw-intro-step.done .boot-mark{background:#72dce4;color:#082a35;border-color:#72dce4}
+#intro.rw-voyage-intro .rw-intro-step.failed{color:#ffb39b}
+#intro.rw-voyage-intro .rw-intro-step.failed .boot-mark{border-color:#df937c;color:#ffad97}
+#intro.rw-voyage-intro .rw-intro-meter{display:block;width:100%;height:2px;background:#254451;overflow:hidden;position:relative}
+#intro.rw-voyage-intro .rw-intro-meter::after{content:"";position:absolute;inset:0;transform:scaleX(0);transform-origin:left;background:#64d8e5}
+#intro.rw-voyage-intro .rw-intro-step.done .rw-intro-meter::after{transform:scaleX(1);background:#73cfd1;transition:transform .3s ease}
+#intro.rw-voyage-intro .rw-intro-step.active .rw-intro-meter::after{transform:translateX(70%) scaleX(.25)}
+#intro.rw-voyage-intro .rw-intro-step.failed .rw-intro-meter::after{transform:scaleX(1);background:#e99180}
+#intro.rw-voyage-intro .rw-intro-failure{font-size:11px;color:#ffb39b;font-weight:700;text-align:center;margin:4px 0}
+#intro.rw-voyage-intro .rw-intro-retry{display:block;width:100%;font:700 12px Arial,sans-serif;color:#ffc7ad;background:#28232a;border:1px solid #86524b;border-radius:5px;padding:7px!important;margin:4px 0!important;cursor:pointer}
+#intro.rw-voyage-intro .rw-intro-retry:disabled{display:none!important}
+#intro.rw-voyage-intro .rw-intro-enter{display:flex!important;align-items:center;justify-content:center;gap:12px;position:relative;margin:0!important;padding:0 14px!important;width:100%;min-height:46px;height:46px;border:1px solid #6ce4ec;border-radius:7px;background:linear-gradient(180deg,#1a4453,#0b2936);box-shadow:inset 0 0 15px #36c7cf18;color:#dcfaff;font:800 14px/1 Arial,sans-serif;letter-spacing:.12em;cursor:pointer}
+#intro.rw-voyage-intro .rw-intro-enter:not(:disabled){box-shadow:0 0 13px #44cce825,inset 0 0 16px #44cce81a}
+#intro.rw-voyage-intro .rw-intro-enter:disabled{background:#0d202c;border-color:#3b5667;color:#648290;box-shadow:none;cursor:wait}
+#intro.rw-voyage-intro .rw-intro-enter svg{width:20px;height:20px;flex:none}
+#intro.rw-voyage-intro button:focus-visible{outline:2px solid #9cebf1;outline-offset:2px}
 @media(max-width:640px) and (min-height:460px){
- #intro.rw-intro-v2{--rw-auth-footer:0px;box-sizing:border-box!important;min-height:0!important;height:calc(100vh - var(--rw-auth-footer))!important;height:calc(100dvh - var(--rw-auth-footer))!important;padding:max(6px,env(safe-area-inset-top)) max(7px,env(safe-area-inset-right)) 6px max(7px,env(safe-area-inset-left))!important;overflow:hidden!important}
- body:not([data-rw-locked]) #intro.rw-intro-v2{--rw-auth-footer:calc(50px + env(safe-area-inset-bottom))}
- #intro.rw-intro-v2 .rw-intro-shell{max-height:100%;height:auto;gap:5px;padding:10px 10px 9px;overflow:auto;overscroll-behavior:contain;border-radius:12px}
- #intro.rw-intro-v2 .rw-intro-shell>:not(canvas):not(.rw-intro-hero){flex:none}
- #intro.rw-intro-v2 .rw-intro-identity{display:grid;grid-template-columns:43px minmax(0,1fr);grid-template-rows:auto auto auto;column-gap:9px;row-gap:1px;text-align:left;align-items:center;padding:0 65px 0 2px}
- #intro.rw-intro-v2 .rw-intro-identity img{grid-row:1/4;grid-column:1;width:43px;height:43px;justify-self:center;margin:0}
- #intro.rw-intro-v2 .rw-intro-vessel{grid-column:2;line-height:1.1;font-size:10px}
- #intro.rw-intro-v2 h1{grid-column:2;font-size:clamp(22px,6.5vw,30px);line-height:1.02;white-space:nowrap;letter-spacing:-.035em}
- #intro.rw-intro-v2 .rw-intro-version{grid-column:2;justify-content:flex-start;gap:6px;font-size:10px;white-space:nowrap}
- #intro.rw-intro-v2 .rw-intro-version i{display:none}
- #intro.rw-intro-v2 .rw-intro-langs{top:8px;right:8px}
- #intro.rw-intro-v2 .rw-intro-langs button{height:24px;min-width:26px;font-size:10px}
- #intro.rw-intro-v2 .rw-intro-hero{height:clamp(170px,76vw,315px);min-height:106px;flex:1 1 auto}
- #intro.rw-intro-v2 .rw-intro-metrics{margin-top:0;gap:4px}
- #intro.rw-intro-v2 .rw-intro-metric{padding:5px 5px 4px;gap:2px;border-radius:4px}
- #intro.rw-intro-v2 .rw-intro-metric-label{font-size:9px}
- #intro.rw-intro-v2 .rw-intro-metric-value{font-size:clamp(14px,3.7vw,17px)}
- #intro.rw-intro-v2 .rw-intro-crew{padding:5px 2px;border-radius:4px}
- #intro.rw-intro-v2 .rw-intro-crew>div{flex-direction:row;justify-content:center;gap:5px;flex-wrap:wrap}
- #intro.rw-intro-v2 .rw-intro-crew span{font-size:9px}
- #intro.rw-intro-v2 .rw-intro-crew b{font-size:12px}
- #intro.rw-intro-v2 .rw-intro-philosophy{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:1px 6px;font-size:clamp(10px,2.7vw,12px);line-height:1.2;padding:2px 0}
- #intro.rw-intro-v2 .rw-intro-philosophy p{white-space:nowrap}
- #intro.rw-intro-v2 .rw-intro-boot{padding:5px 7px 3px;border-radius:6px}
- #intro.rw-intro-v2 .rw-intro-boot-label{font-size:9px;line-height:1.1;margin:0 0 3px}
- #intro.rw-intro-v2 .rw-intro-step{min-height:20px;font-size:10px;gap:6px;grid-template-columns:minmax(0,1fr) 30% 16px;line-height:1.08}
- #intro.rw-intro-v2 .rw-intro-step .boot-mark{width:14px;height:14px;font-size:9px}
- #intro.rw-intro-v2 .rw-intro-enter{height:44px;min-height:44px;font-size:14px;border-radius:6px;position:sticky!important;bottom:0;z-index:3!important}
- #intro.rw-intro-v2 .rw-intro-failure{padding:3px 0;font-size:10px}
- #intro.rw-intro-v2 .rw-intro-retry{min-height:32px;padding:4px!important}
+ #intro.rw-voyage-intro{--rw-auth-footer:0px;box-sizing:border-box!important;height:calc(100vh - var(--rw-auth-footer))!important;height:calc(100dvh - var(--rw-auth-footer))!important;padding:max(5px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-right)) 5px max(5px,env(safe-area-inset-left))!important;overflow:hidden!important}
+ body:not([data-rw-locked]) #intro.rw-voyage-intro{--rw-auth-footer:calc(50px + env(safe-area-inset-bottom))}
+ #intro.rw-voyage-intro .rw-intro-shell{height:100%;max-height:100%;overflow:auto;overscroll-behavior:contain;border-radius:9px}
+ #intro.rw-voyage-intro .rw-voyage-header{padding:8px 10px}
+ #intro.rw-voyage-intro .rw-voyage-brand img{width:33px;height:33px}
+ #intro.rw-voyage-intro .rw-voyage-bottom{padding:8px 10px 9px;gap:7px}
+ #intro.rw-voyage-intro .rw-intro-step{min-height:22px;font-size:10px}
+ #intro.rw-voyage-intro .rw-intro-enter{min-height:44px;height:44px;position:sticky;bottom:0}
 }
-@media(max-width:640px) and (min-height:460px) and (max-height:620px){
- #intro.rw-intro-v2 .rw-intro-shell{gap:4px;padding:7px 8px}
- #intro.rw-intro-v2 .rw-intro-hero{height:clamp(125px,calc(100dvh - 335px),235px);min-height:100px}
- #intro.rw-intro-v2 .rw-intro-identity{grid-template-columns:35px minmax(0,1fr);column-gap:7px}
- #intro.rw-intro-v2 .rw-intro-identity img{width:35px;height:35px}
- #intro.rw-intro-v2 h1{font-size:23px}
- #intro.rw-intro-v2 .rw-intro-crew{padding:4px 0}
- #intro.rw-intro-v2 .rw-intro-step{min-height:19px}
+@media(max-width:640px) and (min-height:460px) and (max-height:560px){
+ #intro.rw-voyage-intro .rw-intro-hero{min-height:125px}
+ #intro.rw-voyage-intro .rw-voyage-header{padding:6px 8px}
+ #intro.rw-voyage-intro .rw-voyage-bottom{padding:6px 8px;gap:5px}
+ #intro.rw-voyage-intro .rw-intro-step{min-height:19px}
 }
-
-
+@media(max-width:340px){#intro.rw-voyage-intro .rw-version-link{font-size:8px;margin-left:2px}#intro.rw-voyage-intro .rw-voyage-brand img{width:28px;height:28px}#intro.rw-voyage-intro .rw-voyage-brand{gap:5px}}
+@media(prefers-reduced-motion:reduce){#intro.rw-voyage-intro .rw-intro-meter::after{transition:none!important}}
 `;
     document.head.append(css);
-    intro.querySelectorAll("[data-rw-lang]").forEach(b=>b.addEventListener("click",()=>rwSetLanguage(b.dataset.rwLang)));
     const shell=intro.querySelector(".rw-intro-shell"),hero=intro.querySelector(".rw-intro-hero"),canvas=intro.querySelector("canvas"),ctx=canvas.getContext("2d");
-    if(!ctx)return;
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
-    let width=1,height=1,heroY=1,heroH=1,raf=0,last=null,t=0;
-    const twin=rwCreateIntroTwinModel(),monitor=intro.querySelector("#bootMonitor");
-    const steps=["bootStepInit","bootStepCore","bootStepLogbook","bootStepReady"].map(id=>document.getElementById(id));
-    const metricNodes=Array.from(intro.querySelectorAll(".rw-intro-metric"));
-    let stageSignature="",stageStart=0,metricSignature="";
+    const model=rwCreateIntroTwinModel(),weather=rwCreateVoyageWeather();
+    let w=0,h=0,raf=0,last=null,t=0,frameMs=45,hasFrame=false,lastDpr=0;
     function draw(){
-        const signature=(monitor?.dataset?.state||"")+steps.map(el=>el?.className||"").join("|");
-        if(signature!==stageSignature){stageSignature=signature;stageStart=t;}
-        const stage=rwIntroTwinStage(monitor,steps,t,stageStart),language=typeof rwLanguage==="undefined"?"en":rwLanguage;
-        rwDrawIntroTwin(ctx,twin,width,height,heroY,heroH,t,stage,language);
-        const ready=stage.ready===true&&riverwatchBootReady&&document.body.dataset.rwLocked!=="true"&&window.RWSecure?.isActive();
-        const calc=ready&&typeof riverwatch!=="undefined"?riverwatch.calc:null;
-        const values=rwIntroMetricsSnapshot(calc,ready);
-        const nextMetricSignature=JSON.stringify([language,!!ready,!!stage.failed,values]);
-        if(nextMetricSignature!==metricSignature){
-            metricSignature=nextMetricSignature;
-            rwPaintIntroMetrics(metricNodes,values,language,stage,ready);
-        }
-    }
-    function size(){
-        const box=shell.getBoundingClientRect(),radar=hero.getBoundingClientRect();
-        if(box.width<1||box.height<1)return;
-        width=box.width;height=box.height;heroY=radar.top-box.top;heroH=radar.height;
-        const dpr=Math.min(2,devicePixelRatio||1);
-        canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);draw();sync();
+        if(!ctx||w<2||h<2)return;
+        const started=performance.now();
+        rwDrawVoyage(ctx,model,w,h,t,weather(t),typeof rwLanguage==="undefined"?"en":rwLanguage);
+        frameMs=rwVMix(frameMs,Math.max(42,Math.min(125,(performance.now()-started)*1.35)),.20);
+        hasFrame=true;
     }
     function canAnimate(){
-        if(document.hidden||intro.classList.contains("hidden"))return false;
-        const r=hero.getBoundingClientRect();return r.width>0&&r.height>0&&(r.bottom??r.height)>0&&(r.top??0)<(window.innerHeight||height);
+        if(!ctx||document.hidden||intro.classList.contains("hidden"))return false;
+        const r=hero.getBoundingClientRect();return r.width>1&&r.height>1&&(r.bottom??r.height)>0&&(r.top??0)<(window.innerHeight||h);
     }
-    function tick(now){raf=0;if(!canAnimate()){last=null;return;}const interval=reduced.matches?50:33;if(last===null){last=now;draw();}else if(now-last>=interval){t+=Math.min(.15,(now-last)/1000)*(reduced.matches?.85:1);last=now;draw()}raf=requestAnimationFrame(tick)}
-    function sync(){if(canAnimate()){if(!raf){last=null;raf=requestAnimationFrame(tick)}}else if(raf){cancelAnimationFrame(raf);raf=0;last=null}}
+    function tick(now){
+        raf=0;if(!canAnimate()||reduced.matches){last=null;return;}
+        if(last===null){last=now;if(!hasFrame)draw();}
+        else if(now-last>=frameMs){t+=Math.min(.22,(now-last)/1000);last=now;draw();}
+        raf=requestAnimationFrame(tick);
+    }
+    function sync(){
+        if(canAnimate()&&!reduced.matches){if(!raf){last=null;raf=requestAnimationFrame(tick);}}
+        else{if(raf)cancelAnimationFrame(raf);raf=0;last=null;if(canAnimate()&&!hasFrame)raf=requestAnimationFrame(()=>{raf=0;if(canAnimate())draw();});}
+    }
+    function size(){
+        const r=hero.getBoundingClientRect();if(!ctx||r.width<2||r.height<2){sync();return;}
+        const dpr=Math.min(1.35,devicePixelRatio||1),nw=Math.round(r.width),nh=Math.round(r.height);
+        if(nw!==w||nh!==h||lastDpr!==dpr){
+            w=nw;h=nh;lastDpr=dpr;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);hasFrame=false;
+        }
+        sync();
+    }
+    intro.querySelectorAll("[data-rw-lang]").forEach(b=>b.addEventListener("click",()=>{rwSetLanguage(b.dataset.rwLang);if(canAnimate())draw();}));
     rwIntroAnimation={size,sync};
-    if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(size);observer.observe(shell);observer.observe(hero)}
+    if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(size);observer.observe(shell);observer.observe(hero);}
     if(typeof IntersectionObserver!=="undefined")new IntersectionObserver(sync).observe(hero);
-    window.addEventListener("resize",size,{passive:true});window.addEventListener("scroll",sync,{passive:true,capture:true});window.addEventListener("pageshow",sync);document.addEventListener("visibilitychange",sync);reduced.addEventListener?.("change",sync);
+    window.addEventListener("resize",size,{passive:true});window.addEventListener("scroll",sync,{passive:true,capture:true});window.addEventListener("pageshow",sync);document.addEventListener("visibilitychange",sync);
+    reduced.addEventListener?.("change",()=>{if(reduced.matches){t=12;draw();}sync();});
+    if(reduced.matches)t=12;
     size();
 }
