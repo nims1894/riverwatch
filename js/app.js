@@ -5528,51 +5528,24 @@ function rwCreateHudTrendFlow(random=Math.random) {
     };
 }
 // Decorative relative traffic only; no AIS, actual vessels or market-data meaning.
-// Physical positions advance along straight chords; displayed echoes are sample-and-hold.
-// Crossings use the exact visible ring radii, including a split at the cycle end.
-// The instantaneous reset from the outer ring to the inner ring is not a sweep.
-function rwHudPulseHit(before,after,start,end) {
-    if(!(end>start))return null;
-    const delta=end-start,inner=.23,span=.51;
-    const test=(lo,hi,r0,r1)=>{
-        const difference=f=>Math.hypot(before.x+(after.x-before.x)*f,before.y+(after.y-before.y)*f)
-            -(r0+(r1-r0)*(f-lo)/(hi-lo));
-        const d0=difference(lo),d1=difference(hi);
-        if(!((d0>0&&d1<=0)||(d0<0&&d1>=0)))return null;
-        let left=lo,right=hi;
-        for(let n=0;n<12;n++){
-            const mid=(left+right)/2;
-            if((difference(mid)>0)===(d0>0))left=mid;else right=mid;
-        }
-        return (left+right)/2;
-    };
-    let cursor=start;
-    while(cursor<end){
-        const cycle=Math.floor(cursor),boundary=cycle+1,stop=Math.min(end,boundary);
-        const hit=test((cursor-start)/delta,(stop-start)/delta,inner+span*(cursor-cycle),inner+span*(stop-cycle));
-        if(hit!==null)return hit;
-        cursor=stop;
-    }
-    return null;
-}
+// Draw live positions. Only crossings of the rotating beam trigger a highlight.
 function rwCreateHudRadarTraffic(random=Math.random) {
     const tau=Math.PI*2,edge=.94;
     const mod=a=>((a%tau)+tau)%tau;
     const signed=a=>mod(a+Math.PI)-Math.PI;
-    let tracks=[],nextId=0,lastTime=null,lastScan=null,lastPulse=null,sweep=0;
+    let tracks=[],nextId=0,lastTime=null,lastScan=null;
     const position=p=>({x:p.vx*p.distance-p.vy*p.offset,y:p.vy*p.distance+p.vx*p.offset});
     function spawn(drift,initial=false) {
         const heading=random()*tau,vx=Math.cos(heading),vy=Math.sin(heading);
         const offset=(random()<.55?.33+random()*.15:.55+random()*.27)*(random()<.5?-1:1);
         const half=Math.sqrt(edge*edge-offset*offset);
         return {id:++nextId,vx,vy,offset,half,distance:initial?(random()*2-1)*half:-half,
-            speed:(.09+.035*drift)*(.8+random()*.4),echo:null};
+            speed:(.09+.035*drift)*(.8+random()*.4),hitTime:-Infinity};
     }
-    return function(count,time,scan,drift,pulseTravel) {
+    return function(count,time,scan,drift) {
         const initial=lastTime===null,dt=initial?0:Math.max(0,time-lastTime);
         const advance=initial||dt===0?0:mod(scan-lastScan);
-        const previousPulse=lastPulse;
-        const oldSweep=sweep;sweep+=advance;lastTime=time;lastScan=scan;lastPulse=pulseTravel;
+        lastTime=time;lastScan=scan;
         const previousScan=scan-advance;
         tracks=tracks.filter(p=>{
             const before=position(p);
@@ -5582,33 +5555,19 @@ function rwCreateHudRadarTraffic(random=Math.random) {
                 const after=position(p),a0=Math.atan2(before.y,before.x),a1=Math.atan2(after.y,after.x);
                 const phase=mod(previousScan-a0),relative=advance-signed(a1-a0);
                 // Compare relative angular motion so targets moving across the beam are detected too.
-                const boundary=relative>0?tau:0,hits=[];
                 if((relative>0&&phase+relative>=tau)||(relative<0&&phase+relative<=0)){
-                    hits.push((boundary-phase)/relative);
-                }
-                const pulseHit=rwHudPulseHit(before,after,previousPulse,pulseTravel);
-                if(pulseHit!==null)hits.push(pulseHit);
-                // Both sensors share a per-target 300 ms refractory interval.
-                for(const fraction of hits.sort((a,b)=>a-b)){
-                    const hitTime=time-dt+dt*fraction;
-                    if(hitTime-(p.echo?.time??-Infinity)<.3)continue;
-                    const x=before.x+(after.x-before.x)*fraction,y=before.y+(after.y-before.y)*fraction;
-                    p.echo={x,y,at:oldSweep+advance*fraction,time:hitTime};
+                    const fraction=((relative>0?tau:0)-phase)/relative;
+                    p.hitTime=time-dt+dt*fraction;
                 }
             }
             return true;
         });
         if(tracks.length>count)tracks.length=count;
-        while(tracks.length<count) {
-            const p=spawn(drift,initial);
-            // On initial launch, populate the preceding sweep; new entrants await detection.
-            if(initial){const pos=position(p);p.echo={...pos,at:sweep-mod(scan-Math.atan2(pos.y,pos.x))};}
-            tracks.push(p);
-        }
-        return tracks.filter(p=>p.echo).map(p=>{
-            const {x,y,at}=p.echo,radius=Math.hypot(x,y),age=sweep-at;
+        while(tracks.length<count)tracks.push(spawn(drift,initial));
+        return tracks.map(p=>{
+            const {x,y}=position(p),radius=Math.hypot(x,y),age=time-p.hitTime;
             const fade=Math.max(0,Math.min(1,(edge-radius)/.08));
-            return {id:p.id,x,y,angle:Math.atan2(y,x),radius,fade,glow:Math.exp(-age*1.85)};
+            return {id:p.id,x,y,angle:Math.atan2(y,x),radius,fade,glow:Math.exp(-age*4)};
         });
     };
 }
@@ -5820,12 +5779,12 @@ function initRiverWatchHud() {
         }
         c.globalAlpha=.8;line(X,Y,X+Math.cos(scan)*R*.94,Y+Math.sin(scan)*R*.94,co,Math.max(.85,1.1*q));
         // Blips enter and leave the circular radar on independent straight courses.
-        const traffic=radarTraffic(s.radarCount,t,scan,s.radarDrift,pulseTravel);
+        const traffic=radarTraffic(s.radarCount,t,scan,s.radarDrift);
         for(const p of traffic){
             const x=X+p.x*R,y=Y+p.y*R;
             const dot=Math.max(1.15,1.75*q)+p.glow*Math.max(.45,1.05*q);
             c.save();
-            c.globalAlpha=(.24+.76*p.glow)*p.fade;
+            c.globalAlpha=(.46+.54*p.glow)*p.fade;
             c.shadowColor=co;c.shadowBlur=p.glow*Math.max(4,10*q);
             c.fillStyle=p.glow>.48?"#e1fbff":co;
             c.beginPath();c.arc(x,y,dot,0,Math.PI*2);c.fill();c.restore();
