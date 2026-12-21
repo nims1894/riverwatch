@@ -5903,702 +5903,184 @@ function renderRiverWatchHud() {
 }
 
 /* RiverWatch Voyage Initiation — the actual boot controller is unchanged. */
-// Original Koru digital-twin geometry. This is a symbolic display, not a vessel telemetry feed.
-// Coordinates: +X bow, +Y up, +Z starboard. Low-poly lofts provide genuine 3D views.
-function rwCreateIntroTwinModel() {
-    const faces=[],edges=[],edgeKeys=new Set();
-    function addEdge(a,b,major=false){
-        const key=[a.join(","),b.join(",")].sort().join("|");
-        if(edgeKeys.has(key))return;edgeKeys.add(key);edges.push({a,b,major});
-    }
-    function loft(rings,kind){
-        for(let i=0;i<rings.length;i++){
-            const ring=rings[i];
-            for(let j=0;j<ring.length;j++){
-                const n=(j+1)%ring.length;
-                addEdge(ring[j],ring[n],i===0||i===rings.length-1);
-                if(i>0){
-                    const prev=rings[i-1];
-                    faces.push({p:[prev[j],prev[n],ring[n],ring[j]],kind});
-                    addEdge(prev[j],ring[j],j===0||j===3||j===6);
-                    // Intermediate CAD stations and panel divisions derived from the actual surface.
-                    const mix=(a,b,r)=>a.map((v,k)=>v+(b[k]-v)*r);
-                    addEdge(mix(prev[j],ring[j],.5),mix(prev[n],ring[n],.5),false);
-                    if(kind!=="hull"||j===0||j===5)
-                        addEdge(mix(prev[j],prev[n],.5),mix(ring[j],ring[n],.5),false);
-                }
-            }
-        }
-        faces.push({p:rings[0].slice().reverse(),kind},{p:rings[rings.length-1],kind});
-    }
-    const hull=[
-        [-3.30,.72,.09,-.25],[-3.04,.96,.15,-.52],[-2.40,1.06,.19,-.66],
-        [-1.25,1.09,.21,-.72],[0,1.05,.23,-.74],[1.20,.87,.28,-.64],
-        [2.20,.63,.34,-.47],[2.95,.34,.40,-.25],[3.36,.04,.47,.05]
-    ].map(([x,b,top,low])=>[
-        [x,top,-b],[x,top-.19,-b*.97],[x,low+.13,-b*.65],
-        [x,low,0],[x,low+.13,b*.65],[x,top-.19,b*.97],[x,top,b],[x,top+.025,0]
-    ]);
-    loft(hull,"hull");
-    // Swept, integrated bridge; low stern deck and tapering bow stay identifiable at every yaw.
-    function cabin(sections,kind){
-        const rings=sections.map(([x,b,base,top])=>[
-            [x,base,-b],[x,top-.11,-b*.76],[x,top,-b*.49],
-            [x,top,b*.49],[x,top-.11,b*.76],[x,base,b],[x,base,0]
-        ]);
-        loft(rings,kind);
-    }
-    cabin([[-1.98,.84,.20,.35],[-1.55,.91,.21,.73],[-.65,.90,.22,.80],
-        [.32,.78,.24,.78],[1.10,.60,.29,.64],[1.64,.32,.32,.41]],"cabin");
-    cabin([[-1.42,.64,.68,.78],[-1.04,.72,.72,1.03],[-.28,.70,.75,1.09],
-        [.48,.54,.73,1.04],[.96,.34,.64,.78]],"bridge");
-    // Deck coamings and glass divisions, minimal geometry (no masts, weapons or ornament).
-    for(const sign of [-1,1]){
-        [[-3.1,.26,.74],[-2.75,.32,.92],[-2.25,.36,.98],[-2.06,.36,.88]].map(p=>[p[0],p[1],p[2]*sign]).forEach((p,i,arr)=>{if(i)addEdge(arr[i-1],p,true);});
-        [[1.56,.42,.61],[2.2,.46,.52],[2.8,.52,.28],[3.27,.51,.05]].map(p=>[p[0],p[1],p[2]*sign]).forEach((p,i,arr)=>{if(i)addEdge(arr[i-1],p,true);});
-    }
-    const anchors={
-        NAVIGATION:[2.68,.44,0],CONTROL_CORE:[-.28,1.09,0],
-        PROPULSION:[-3.04,-.22,0],TRIM_BALANCE:[0,-.53,.48],LOGBOOK:[-1.75,.57,0]
-    };
-    // Focused polygons and edges are assigned in vessel coordinates, not screen coordinates.
-    const focus={};
-    const distance=(p,a)=>Math.hypot((p[0]-a[0])/.92,(p[1]-a[1])/.68,(p[2]-a[2])/.96);
-    const center=p=>[0,1,2].map(k=>p.reduce((n,v)=>n+v[k],0)/p.length);
-    for(const [key,a] of Object.entries(anchors)){
-        const ranked=faces.map((f,i)=>({i,d:distance(center(f.p),a)})).sort((a,b)=>a.d-b.d);
-        const matches=ranked.filter(x=>x.d<=1.05);
-        const selected=(matches.length>=4?matches:ranked.slice(0,4)).map(x=>x.i);
-        focus[key]={faces:new Set(selected),edges:new Set(edges.map((e,i)=>({i,d:distance(center([e.a,e.b]),a)})).filter(x=>x.d<=1.06).map(x=>x.i))};
-    }
-    return {faces,edges,anchors,focus};
-}
-
-// Original illustrative voyage world. All geography, weather and sensor effects are simulated.
-const RW_VOYAGE_TAU=Math.PI*2;
-const rwVClamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
-const rwVMix=(a,b,t)=>a+(b-a)*t;
-const rwVSmooth=x=>{x=rwVClamp(x);return x*x*(3-2*x)};
-const rwVWrap=(n,m)=>((n%m)+m)%m;
-function rwVoyageRiver(z){return 8.6*Math.sin(z*.052)+3.0*Math.sin(z*.108+.8);}
-// A branch rejoins the main river; selection is based on synthetic route curvature/current scores.
-function rwVoyageBranch(z){
-    const cell=Math.floor((z-18)/82),start=cell*82+18+rwVHash(cell*3.1+2)*4,length=49+rwVHash(cell*5.7+1)*7;
-    const u=(z-start)/length;if(u<=0||u>=1)return null;
-    const side=rwVHash(cell*6.1+19)>.5?1:-1,amp=20+rwVHash(cell*3.4+7)*7;
-    const offset=side*amp*Math.pow(Math.sin(Math.PI*u),1.25);
-    const mainRisk=.25+rwVHash(cell*7.3+4)*.62,altRisk=.25+rwVHash(cell*2.7+6)*.62;
-    return {x:rwVoyageRiver(z)+offset,width:4.2+.55*Math.sin(z*.19+cell),offset,chosen:altRisk<mainRisk,cell,u,start,length};
-}
-function rwVoyageCourse(z){const b=rwVoyageBranch(z);return b?.chosen?b.x:rwVoyageRiver(z);}
-function rwVoyageChannel(z,x){const b=rwVoyageBranch(z);return b&&Math.abs(x-b.x)<Math.abs(x-rwVoyageRiver(z))?{x:b.x,w:b.width}:{x:rwVoyageRiver(z),w:rwVoyageWidth(z)};}
-function rwVoyageWidth(z){return 6.5+.8*Math.sin(z*.082)+.65*Math.cos(z*.041+.6);}
-function rwVoyageBank(z,side){return rwVoyageRiver(z)+side*(rwVoyageWidth(z)+.55*Math.sin(z*.17+side*2));}
-function rwVoyageHeight(z,side,d){
-    if(d<=0)return 0;
-    const ridge=5.5+3.3*Math.sin(z*.105+side*1.6)+2.6*Math.sin(z*.046-side*2.2);
-    const rise=1-Math.exp(-d*(.07+.047*(.5+.5*Math.sin(z*.087+side*1.4))));
-    const detail=Math.sin(z*.26+d*.31+side)*.75+Math.sin(d*.53-z*.16)*.6+Math.sin(d*.19+z*.083)*2.1+Math.sin(z*.17-d*.24+side)*1.15+Math.sin(z*.39+d*.43)*.36;
-    const elevation=Math.max(.04,rise*(ridge+4.0+detail)*1.43+d*.075),b=rwVoyageBranch(z);
-    if(b){
-        const x=rwVoyageBank(z,side)+side*d,edge=Math.abs(x-b.x)-b.width;
-        return Math.min(elevation,Math.max(0,edge)*(1.35+.22*Math.sin(z*.18)));
-    }
-    return elevation;
-}
-function rwVoyageSurface(x,z){
-    const side=x<rwVoyageRiver(z)?-1:1,d=side*(x-rwVoyageBank(z,side));
-    return d>0?rwVoyageHeight(z,side,d):0;
-}
-function rwVoyagePose(t){
-    const z=15+t*1.95,x=rwVoyageCourse(z),heading=Math.atan2(rwVoyageCourse(z+.15)-rwVoyageCourse(z-.15),.30);
-    return {x,z,heading,s:Math.sin(heading),c:Math.cos(heading)};
-}
-function rwVoyageCamera(t,w,h,pose){
-    const phase=rwVWrap(t,18),keys=[
-        // position: time, starboard offset, elevation, aft offset, look-ahead, focal multiplier
-        [0,26,68,-76,39,.82],[2.5,16,62,-70,36,.82],
-        [3.7,10,19,-26,10,1.02],[6.2,12,16,-22,8,1.08],
-        [7.4,5.2,3.7,-7.9,.55,1.15],[11.1,6.3,4.6,-8.0,.8,1.15],
-        [12.4,7.6,7.0,-14,7,1.08],[15.9,4.4,9,-19,10,1.02],
-        [18,26,68,-76,39,.82]
-    ];
-    let idx=0;while(idx<keys.length-2&&phase>keys[idx+1][0])idx++;
-    const a=keys[idx],b=keys[idx+1],p=rwVSmooth((phase-a[0])/(b[0]-a[0]));
-    const [side,elev,behind,ahead,lens]=a.slice(1).map((v,i)=>rwVMix(v,b[i+1],p));
-    const origin=[pose.x+side*pose.c+behind*pose.s,elev,pose.z-side*pose.s+behind*pose.c];
-    const target=[pose.x+ahead*pose.s,.25,pose.z+ahead*pose.c];
-    const norm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)};
-    const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
-    const forward=norm(target.map((v,i)=>v-origin[i])),right=norm(cross([0,1,0],forward)),up=cross(forward,right);
-    const focal=Math.min(h*lens,w*lens*1.38),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-    const viewCache=new WeakMap();function view(v){let r=viewCache.get(v);if(r)return r;const x=v[0]-origin[0],y=v[1]-origin[1],z=v[2]-origin[2];r=[x*right[0]+y*right[1]+z*right[2],x*up[0]+y*up[1]+z*up[2],x*forward[0]+y*forward[1]+z*forward[2]];viewCache.set(v,r);return r;}
-    function project(v){return {x:w*.5+v[0]*focal/v[2],y:h*.49-v[1]*focal/v[2],d:v[2]};}
-    function clip(vs,closed){
-        const vv=vs.map(view),out=[],near=.65;
-        if(closed){
-            for(let i=0;i<vv.length;i++){
-                const a=vv[i],b=vv[(i+1)%vv.length],ai=a[2]>=near,bi=b[2]>=near;
-                if(ai)out.push(a);
-                if(ai!==bi){const k=(near-a[2])/(b[2]-a[2]);out.push(a.map((v,j)=>rwVMix(v,b[j],k)));}
-            }
-        }else{
-            if(vv.length!==2)return [];
-            const [a,b]=vv,ai=a[2]>=near,bi=b[2]>=near;if(!ai&&!bi)return [];
-            if(ai)out.push(a);
-            if(ai!==bi){const k=(near-a[2])/(b[2]-a[2]);out.push(a.map((v,j)=>rwVMix(v,b[j],k)));}
-            if(bi)out.push(b);
-        }
-        return out.map(project);
-    }
-    return {origin,view,project,clip,phase,ar:rwVSmooth((phase-6.9)/1.25)*(1-rwVSmooth((phase-11.6)/1.35)),scene:phase<3.1?0:phase<6.8?1:phase<11.8?2:3};
-}
-function rwCreateVoyageWeather(){
-    const kinds=["CLEAR","CLOUD","RAIN","WIND","SNOW","STORM","FOG"];
-    let current=kinds[Math.floor(Math.random()*kinds.length)],last=current,nextChange=3.5+Math.random()*2.5,changed=-9,lightning=-100;
-    return t=>{
-        if(t>=nextChange){last=current;const pick=kinds.filter(k=>k!==current);current=pick[Math.floor(Math.random()*pick.length)];changed=t;nextChange=t+5+Math.random()*3;}
-        const fade=rwVSmooth((t-changed)/1.3);
-        if(current==="STORM"&&t-lightning>2.8&&Math.random()<.09)lightning=t;
-        return {kind:current,last,fade,flash:current==="STORM"?Math.max(0,1-(t-lightning)/.65):0};
-    };
-}
-// Deterministic pseudo-random sampling; no frame-to-frame flicker.
-function rwVHash(n){const x=Math.sin(n*127.13+19.91)*43758.5453;return x-Math.floor(x);}
-const RW_SCAN_PERIOD=3.2,RW_SCAN_MAX=20,RW_SCAN_SPEED=RW_SCAN_MAX/RW_SCAN_PERIOD;
-function rwVoyageSurvey(t){
-    const age=rwVWrap(t,RW_SCAN_PERIOD),last=rwVoyagePose(t-age),prev=rwVoyagePose(t-age-RW_SCAN_PERIOD);
-    const origin=[last.x,1.55,last.z],rad=age*RW_SCAN_SPEED,begin=-145,now=rwVoyagePose(t);
-    function range(x,y,z){
-        // Terrain elevation adds slant range and steep ridges restrict coverage.
-        const zc=rwVClamp(z,begin,prev.z),xc=rwVoyageCourse(zc);
-        let old=Math.hypot(x-xc,z-zc,y*1.55);
-        for(const d of [-5,5]){
-            const zz=rwVClamp(zc+d,begin,prev.z);
-            old=Math.min(old,Math.hypot(x-rwVoyageCourse(zz),z-zz,y*1.55));
-        }
-        const live=Math.hypot(x-last.x,z-last.z,y*1.55),vx=x-last.x,vz=z-last.z,horizontal=Math.hypot(vx,vz);
-        const az=rwVWrap(Math.atan2(vx,vz),RW_VOYAGE_TAU),beam=beams[Math.round(az/RW_VOYAGE_TAU*96)%96];
-        const visible=beam?rwVSmooth((beam.hit+1.8-horizontal)/2.5):1;
-        const local=rwVSmooth((8.5-Math.hypot(x-now.x,z-now.z,y*1.5))/3.0);
-        const ancient=rwVSmooth((RW_SCAN_MAX-old)/5.2),fresh=rwVSmooth((rad-live)/4.5)*visible;
-        return Math.max(ancient,fresh,local);
-    }
-    // Ground intersection: keep the first visible terrain contact on each radial ray.
-    const beams=[];
-    for(let i=0;i<96;i++){
-        const angle=i*RW_VOYAGE_TAU/96,dx=Math.sin(angle),dz=Math.cos(angle);let hit=RW_SCAN_MAX;
-        for(let r=.7;r<RW_SCAN_MAX;r+=.42){
-            const x=origin[0]+dx*r,z=origin[2]+dz*r;
-            if(rwVoyageSurface(x,z)>1.55+r*.09){hit=r;break;}
-        }
-        beams.push({dx,dz,hit});
-    }
-    function reveal(x,y,z){
-        const dx=x-origin[0],dz=z-origin[2],d=Math.hypot(dx,dz),az=rwVWrap(Math.atan2(dx,dz),RW_VOYAGE_TAU);
-        const beam=beams[Math.round(az/RW_VOYAGE_TAU*96)%96];
-        // A moving translucent transition band trails the outgoing pulse; no reveal through ridges.
-        const edge=rwVSmooth((rad-d)/3.4),lineOfSight=rwVSmooth((beam.hit+1.1-d)/1.9);
-        return edge*lineOfSight;
-    }
-    return {range,reveal,beams,origin,rad,age};
-}
-let rwFogCanvas=null,rwFogCtx=null;
-function rwFogBuffer(w,h){
-    const fw=144,fh=Math.max(80,Math.min(210,Math.round(h/w*fw)));
-    if(!rwFogCanvas){
-        rwFogCanvas=typeof OffscreenCanvas!=="undefined"?new OffscreenCanvas(fw,fh):document.createElement("canvas");
-        rwFogCtx=rwFogCanvas.getContext("2d",{willReadFrequently:true});
-    }
-    if(rwFogCanvas.width!==fw||rwFogCanvas.height!==fh){rwFogCanvas.width=fw;rwFogCanvas.height=fh;}
-    rwFogCtx.setTransform(fw/w,0,0,fh/h,0,0);rwFogCtx.fillStyle="#ffffff";rwFogCtx.fillRect(0,0,w,h);
-    return {canvas:rwFogCanvas,ctx:rwFogCtx,fw,fh};
-}
-const RW_FOG_LATTICE=Object.fromEntries([21,3,47].map(seed=>[seed,Float32Array.from({length:4096},(_,i)=>rwVHash((i%64)*17.7+Math.floor(i/64)*93.1+seed))]));
-function rwFogNoise(x,y,seed){
-    const ix=Math.floor(x),iy=Math.floor(y),u=rwVSmooth(x-ix),v=rwVSmooth(y-iy),grid=RW_FOG_LATTICE[seed];
-    const n=(a,b)=>grid[(b&63)*64+(a&63)];
-    return rwVMix(rwVMix(n(ix,iy),n(ix+1,iy),u),rwVMix(n(ix,iy+1),n(ix+1,iy+1),u),v);
-}
-function rwFogPaint(ctx,buffer,w,h,t,weather,aerial=0){
-    const {canvas,ctx:mask,fw,fh}=buffer,img=mask.getImageData(0,0,fw,fh),dd=img.data;
-    const alphaCopy=new Uint8Array(fw*fh);for(let i=0;i<alphaCopy.length;i++)alphaCopy[i]=dd[i*4];
-    const drift=t*(weather==="WIND"||weather==="STORM"?.23:.13);
-    for(let y=0;y<fh;y++)for(let x=0;x<fw;x++){
-        const i=(y*fw+x)*4;let sum=0,weight=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const a=rwVClamp(x+dx,0,fw-1),b=rwVClamp(y+dy,0,fh-1),k=dx===0&&dy===0?4:1;sum+=alphaCopy[b*fw+a]*k;weight+=k;}const m=sum/(weight*255);if(m<.01){dd[i+3]=0;continue;}
-        const u=x/fw,v=y/fh;
-        const n=rwFogNoise(u*3.2-drift,v*7.2+t*.035,21)*.57+rwFogNoise(u*8.0-drift*.75,v*13.5-t*.05,3)*.30+rwFogNoise(u*23-drift*1.8,v*19,47)*.13;
-        const cloud=rwVClamp((n-.29)*1.7);
-        dd[i]=Math.round(10+cloud*33);dd[i+1]=Math.round(24+cloud*44);dd[i+2]=Math.round(35+cloud*55);
-        dd[i+3]=Math.round(255*rwVClamp(m*(.78+cloud*.20)*(1-.32*aerial)));
-    }
-    mask.setTransform(1,0,0,1,0,0);mask.putImageData(img,0,0);ctx.save();ctx.imageSmoothingEnabled=true;ctx.drawImage(canvas,0,0,w,h);ctx.restore();
-}
-// Cache static terrain geometry and true elevation contours; only the camera and effects change per frame.
-let rwVoyageTerrainCache=null;
-function rwVoyageTerrain(zs){
-    const id=zs[0]+":"+zs.length;if(rwVoyageTerrainCache?.id===id)return rwVoyageTerrainCache.list;
-    const ds=[0,1.1,2.5,4.1,6.2,8.7,11.5,14.5,18,22,27,34,45,60,80,110],levels=Array.from({length:17},(_,i)=>(i+1)*1.03),list=[];
-    function vertex(z,side,d){const dz=d===0?0:Math.sin(z*.83+d*2.15+side)*Math.min(1.75,d*.07),dd=d===0?0:d*(1+.055*Math.sin(z*.47+d*.83));return [rwVoyageBank(z+dz,side)+side*dd,rwVoyageHeight(z+dz,side,dd),z+dz];}
-    function tri(v){
-        const center=[(v[0][0]+v[1][0]+v[2][0])/3,(v[0][1]+v[1][1]+v[2][1])/3,(v[0][2]+v[1][2]+v[2][2])/3];
-        const a=v[1].map((x,i)=>x-v[0][i]),b=v[2].map((x,i)=>x-v[0][i]),n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],ln=Math.hypot(...n)||1;
-        const light=rwVClamp(Math.abs((n[0]*.52+n[1]*.78+n[2]*.32)/ln),.1,1),lo=Math.min(v[0][1],v[1][1],v[2][1]),hi=Math.max(v[0][1],v[1][1],v[2][1]),contours=[];
-        for(let k=0;k<levels.length;k++){
-            const y=levels[k];if(y<=lo||y>=hi)continue;const xy=[];
-            for(let j=0;j<3;j++){const a=v[j],b=v[(j+1)%3];if((a[1]<=y&&b[1]>y)||(b[1]<=y&&a[1]>y)){const r=(y-a[1])/(b[1]-a[1]);xy.push(a.map((v,i)=>rwVMix(v,b[i],r)));}}
-            if(xy.length===2)contours.push({a:xy[0],b:xy[1],amber:k===5||k===10||k===15});
-        }
-        list.push({v,center,light,contours});
-    }
-    for(const side of [-1,1]){
-        const rows=zs.map(z=>ds.map(d=>vertex(z,side,d)));
-        for(let i=0;i<rows.length-1;i++)for(let j=0;j<ds.length-1;j++){
-            const a=rows[i][j],b=rows[i+1][j],c=rows[i+1][j+1],d=rows[i][j+1];
-            if((i+j)%2){tri([a,b,d]);tri([b,c,d]);}else{tri([a,b,c]);tri([a,c,d]);}
-        }
-    }
-    rwVoyageTerrainCache={id,list};return list;
-}
-function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
-    if(w<2||h<2)return;
-    const pose=rwVoyagePose(t),camera=rwVoyageCamera(t,w,h,pose),{phase,ar,scene}=camera,survey=rwVoyageSurvey(t),fogBuffer=rwFogBuffer(w,h);
-    const q=rwVClamp(w/390,.72,1.35),step=5.2,z0=Math.floor((Math.min(camera.origin[2],pose.z)-15)/(step*2))*step*2,z1=Math.ceil((pose.z+155+Math.max(0,camera.origin[1]-10)*1.25)/(step*4))*step*4;
-    const level=(kind)=>((weather.kind===kind?weather.fade:0)+(weather.last===kind?1-weather.fade:0));
-    const clouds=level("CLOUD")+.65*level("STORM")+.45*level("FOG"),fog=level("FOG")*.38+level("STORM")*.12+level("SNOW")*.06;
-    const sky=ctx.createLinearGradient(0,0,0,h);sky.addColorStop(0,"#0c232f");sky.addColorStop(.43,"#0b1c2a");sky.addColorStop(1,"#06121d");ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
-    const horizon=ctx.createRadialGradient(w*.58,h*.13,0,w*.58,h*.13,Math.max(w,h)*.65);
-    horizon.addColorStop(0,"#48788938");horizon.addColorStop(1,"#06202c00");ctx.fillStyle=horizon;ctx.fillRect(0,0,w,h);
-    const haze=rwVClamp((camera.origin[1]-9)/45);
-    for(let layer=0;layer<3;layer++){
-        ctx.beginPath();ctx.moveTo(0,h*.33);
-        for(let i=0;i<=36;i++){
-            const u=i/36,x=u*w,phase=t*.022+layer*3.1;
-            const y=h*(.085+layer*.034+.032*Math.sin(u*15+phase)+.023*Math.sin(u*39+phase*2)+.015*Math.sin(u*71-layer));
-            ctx.lineTo(x,y);
-        }
-        ctx.lineTo(w,h*.33);ctx.closePath();ctx.fillStyle="rgba(20,57,73,"+(.22+haze*.13)+")";ctx.fill();ctx.strokeStyle="rgba(66,125,145,"+(.15+haze*.12)+")";ctx.lineWidth=.65*q;ctx.stroke();
-    }
-    const visible=p=>{if(p.length<2)return false;let l=Infinity,r=-Infinity,u=Infinity,b=-Infinity;for(const v of p){l=Math.min(l,v.x);r=Math.max(r,v.x);u=Math.min(u,v.y);b=Math.max(b,v.y);}return r>=-3&&l<=w+3&&b>=-3&&u<=h+3;};
-    const draw=(p,stroke,width=1,fill=null,closed=false)=>{
-        if(p.length<2||!visible(p))return;ctx.beginPath();ctx.moveTo(p[0].x,p[0].y);
-        for(let i=1;i<p.length;i++)ctx.lineTo(p[i].x,p[i].y);
-        if(closed)ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke();}
-    };
-    const segment=(a,b,col,weight=.75)=>draw(camera.clip([a,b],false),col,weight);
-    const curve=(pts,col,weight=.75)=>{
-        const path=[];for(const a of pts){
-            const v=camera.view(a);if(v[2]<.65){if(path.length>1)draw(path,col,weight);path.length=0;continue;}
-            path.push(camera.project(v));
-        }if(path.length>1)draw(path,col,weight);
-    };
-    const point=(a)=>{const v=camera.view(a);return v[2]>.65?camera.project(v):null};
-    const terrain=[],water=[],zs=[];
-    function fogMask(pts,known){
-        if(pts.length<3)return;const c=fogBuffer.ctx,v=Math.round(255*(1-rwVClamp(known)));
-        c.fillStyle="rgb("+v+","+v+","+v+")";c.beginPath();c.moveTo(pts[0].x,pts[0].y);
-        for(let i=1;i<pts.length;i++)c.lineTo(pts[i].x,pts[i].y);c.closePath();c.fill();
-    }
-    const knownAt=(x,y,z)=>survey.range(x,y,z);
-    const weatherVisibility=1-.27*level("FOG")-.15*level("STORM")-.08*level("SNOW");
-    const elevated=rwVClamp((camera.origin[1]-8)/55),aerial=rwVSmooth((camera.origin[1]-22)/40),nearSight=(25+elevated*20)*weatherVisibility,farSight=(76+elevated*49)*weatherVisibility;
-    function opticalAt(x,y,z){
-        const d=Math.hypot(x-pose.x,z-pose.z,Math.max(0,y)*.45);
-        const live=1-rwVSmooth((d-nearSight)/(farSight-nearSight));
-        // The route already navigated retains its optical clearance as the camera moves.
-        const visited=z>=-145?(1-rwVSmooth((Math.hypot(x-rwVoyageCourse(Math.min(z,pose.z)),Math.max(0,y)*.65)-16)/30))*(1-rwVSmooth((z-pose.z+3)/12)):0;
-        return Math.max(live,visited,aerial*.64*weatherVisibility);
-    }
-    const fogClear=(known,optical,reveal=0)=>1-(1-.96*rwVSmooth(known/.82))*(1-.78*optical)*(1-.82*reveal)*(1-.52*aerial);
-    // Screen-space shape batches are backed by world-space projected strokes.
-    function flowBatch(items,colors){
-        for(let k=0;k<colors.length;k++){ctx.beginPath();for(const item of items){
-            if(item.k!==k)continue;const p=camera.clip([item.a,item.b],false);if(p.length!==2||!visible(p))continue;
-            ctx.moveTo(p[0].x,p[0].y);ctx.lineTo(p[1].x,p[1].y);
-        }ctx.strokeStyle=colors[k][0];ctx.lineWidth=colors[k][1]*q;ctx.stroke();}
-    }
-    for(let z=z0;z<=z1;z+=step)zs.push(z);
-    // World-space river surface. The lines and wake flow in world coordinates.
-    for(let i=0;i<zs.length-1;i++){
-        const z=zs[i],n=zs[i+1];
-        const xyz=[[rwVoyageBank(z,-1),0,z],[rwVoyageBank(z,1),0,z],[rwVoyageBank(n,1),0,n],[rwVoyageBank(n,-1),0,n]];
-        const pts=camera.clip(xyz,true);if(pts.length>=3&&visible(pts))water.push({pts,d:pts.reduce((a,b)=>a+b.d,0)/pts.length,known:knownAt(rwVoyageRiver((z+n)*.5),0,(z+n)*.5),optical:opticalAt(rwVoyageRiver((z+n)*.5),0,(z+n)*.5),reveal:survey.reveal(rwVoyageRiver((z+n)*.5),0,(z+n)*.5)});
-    }
-    for(let i=0;i<zs.length-1;i++){
-        const z=zs[i],n=zs[i+1],a=rwVoyageBranch(z),b=rwVoyageBranch(n);if(!a||!b)continue;
-        const xyz=[[a.x-a.width,0,z],[a.x+a.width,0,z],[b.x+b.width,0,n],[b.x-b.width,0,n]],pts=camera.clip(xyz,true);
-        if(pts.length>=3&&visible(pts))water.push({pts,d:pts.reduce((v,p)=>v+p.d,0)/pts.length,known:knownAt((a.x+b.x)*.5,0,(z+n)*.5),optical:opticalAt((a.x+b.x)*.5,0,(z+n)*.5),reveal:survey.reveal((a.x+b.x)*.5,0,(z+n)*.5)});
-    }
-    water.sort((a,b)=>b.d-a.d);
-    for(const p of water){const f=rwVClamp(p.d/150),v=Math.round(22+f*7);draw(p.pts,null,0,"rgb(7,"+v+","+(v+12)+")",true);fogMask(p.pts,fogClear(p.known,p.optical,p.reveal));}
-    // Fine navigational grid follows the curvature of the same channel.
-    for(let k=-5;k<=5;k++){
-        curve(zs.map(z=>[rwVoyageRiver(z)+rwVoyageWidth(z)*k/5.5,.012,z]),k===0?"#3e879a54":"#31667b38",.56*q);
-    }
-    for(const z of zs){const a=rwVoyageBank(z,-1),b=rwVoyageBank(z,1);segment([a,.02,z],[b,.02,z],"#2a617945",.53*q);}
-    // Broad terrain composed of solid depth-shaded triangles, with contour segments on the same surfaces.
-    for(const m of rwVoyageTerrain(zs)){
-        const pts=camera.clip(m.v,true);if(pts.length<3||!visible(pts))continue;
-        const d=pts.reduce((a,b)=>a+b.d,0)/pts.length,c=m.center,known=knownAt(c[0],c[1],c[2]),optical=opticalAt(c[0],c[1],c[2]),reveal=survey.reveal(c[0],c[1],c[2]);
-        const dx=c[0]-survey.origin[0],dz=c[2]-survey.origin[2],dist=Math.hypot(dx,dz),angle=rwVWrap(Math.atan2(dx,dz),RW_VOYAGE_TAU);
-        const beam=survey.beams[Math.round(angle/RW_VOYAGE_TAU*96)%96];
-        const pulse=known>.08&&dist<=beam.hit+1.6&&c[1]>0.2?Math.max(0,1-Math.abs(dist-survey.rad)/2.1):0;
-        terrain.push({pts,d,light:m.light,glow:pulse,known,optical,reveal,wet:m.v.every(v=>v[1]<.18),contours:m.contours});
-    }
-    terrain.sort((a,b)=>b.d-a.d);
-    for(const o of terrain){
-        const f=rwVClamp((o.d-15)/145),l=o.light,near=1-f,g=o.glow,k=o.known,v=o.optical,detail=Math.max(k,v*.53);
-        if(detail<.012){fogMask(o.pts,0);continue;}
-        const fill="rgb("+Math.round(8+l*9*detail+g*22)+","+Math.round(21+l*23*detail+g*14)+","+Math.round(31+l*34*detail+g*3)+")";
-        draw(o.pts,detail>.025&&!o.wet?"rgba(57,137,164,"+detail*(.17+.20*near)+")":null,.58*q,o.wet?"#081d2a":fill,true);
-        fogMask(o.pts,fogClear(k,v,o.reveal));
-        if(detail<.04)continue;
-        for(const c of o.contours){
-            if(k<.04&&o.d>90&&detail<.25)continue;
-            const amber=g>.27;
-            segment(c.a,c.b,amber?"rgba(232,176,87,"+k*(.43+g*.45)+")":"rgba(80,190,210,"+detail*(.29+near*.31)+")",amber?.98*q:.65*q);
-        }
-    }
-    // Reconstruct the curved branch bed at finer resolution than the terrain mesh,
-    // ensuring the navigable cut stays continuous at junctions.
-    const cut=[];
-    for(let z=Math.max(z0,pose.z-62);z<Math.min(z1,pose.z+26);z+=1.45){
-        const nz=z+1.45,b=rwVoyageBranch(z),n=rwVoyageBranch(nz);
-        if(!b||!n||Math.max(knownAt(b.x,0,z),opticalAt(b.x,0,z))<.025)continue;
-        const xyz=[[b.x-b.width,.015,z],[b.x+b.width,.015,z],[n.x+n.width,.015,nz],[n.x-n.width,.015,nz]],pts=camera.clip(xyz,true);
-        if(pts.length>=3&&visible(pts))cut.push({pts,d:pts.reduce((v,p)=>v+p.d,0)/pts.length,known:knownAt((b.x+n.x)*.5,0,(z+nz)*.5),optical:opticalAt((b.x+n.x)*.5,0,(z+nz)*.5),reveal:survey.reveal((b.x+n.x)*.5,0,(z+nz)*.5),b,n,z,nz});
-    }
-    cut.sort((a,b)=>b.d-a.d);
-    for(const o of cut){
-        draw(o.pts,null,0,"#091e2a",true);fogMask(o.pts,fogClear(o.known,o.optical,o.reveal));
-        for(const side of [-1,1]){
-            const a=[o.b.x+side*o.b.width,.04,o.z],b=[o.n.x+side*o.n.width,.04,o.nz];
-            // Don't draw a boundary through another channel at a fork.
-            if(Math.abs(a[0]-rwVoyageRiver(o.z))>rwVoyageWidth(o.z)*.98)
-                segment(a,b,"rgba(82,160,179,"+Math.max(o.known,o.optical*.45)*.55+")",.7*q);
-        }
-        segment([o.b.x-o.b.width,.023,o.z],[o.b.x+o.b.width,.023,o.z],"#2a586b35",.48*q);
-    }
-    // Thin projected guidance only in surveyed water, not an illuminated rope into the unknown.
-    for(const side of [-1,1])curve(zs.map(z=>[rwVoyageBank(z,side),.045,z]),"#64d3df60",.82*q);
-    for(let d=3.5;d<19;d+=1.75){
-        const z=pose.z+d, x=rwVoyageCourse(z);
-        if(knownAt(x,0,z)<.30||knownAt(rwVoyageCourse(z+.9),0,z+.9)<.30)continue;
-        const zn=z+.9,xn=rwVoyageCourse(zn);
-        segment([x,.035,z],[xn,.035,zn],"#66cbdcb0",.82*q);
-        if(d%3.5<.2){segment([x-.34,.035,z-.32],[x,.035,z],"#5fc3d48a",.72*q);segment([x+.34,.035,z-.32],[x,.035,z],"#5fc3d48a",.72*q);}
-    }
-    for(let d=4;d<17;d+=2.1){const z=pose.z+d,b=rwVoyageBranch(z);if(!b||Math.abs(b.offset)<6)continue;
-        const x=b.chosen?rwVoyageRiver(z):b.x,n=rwVoyageBranch(z+.8);
-        if(!n||knownAt(x,0,z)<.35)continue;segment([x,.04,z],[b.chosen?rwVoyageRiver(z+.8):n.x,.04,z+.8],"#7597a57a",.7*q);
-    }
-    const wind=level("WIND")+.65*level("STORM"),flow=[];
-    // Organic streamlines: uneven seeds, velocity shear and drifting short foam flecks.
-    for(let j=0;j<290;j++){
-        const u=rwVHash(j*2.1),v=rwVHash(j*3.7+18),f=rwVHash(j*5.3+90),speed=4.9+3*u+wind*2;
-        const z=pose.z-55+rwVWrap(u*171-t*speed,171),branch=rwVoyageBranch(z),alt=branch&&rwVHash(j*6.9)>.56,width=alt?branch.width:rwVoyageWidth(z);
-        const lateral=(v-.5)*width*1.78,drift=.19*Math.sin(z*.82+t*1.4+j*.17)+.15*Math.sin(z*.31+j);
-        const x=(alt?branch.x:rwVoyageRiver(z))+lateral+drift,len=.2+f*1.45,zn=z-len;
-        if(Math.max(knownAt(x,0,z),opticalAt(x,0,z))<.08)continue;
-        const xn=(alt?(rwVoyageBranch(zn)?.x??rwVoyageRiver(zn)):rwVoyageRiver(zn))+lateral+drift+.16*Math.sin(j+t*2);
-        flow.push({a:[x,.05,z],b:[xn,.05,zn],k:f>.86?2:f>.41?1:0});
-    }
-    // Eddies are localized turbulent particles near real bends; irregular radius, direction, location and lifespan.
-    const cell=Math.floor((pose.z-58)/17);
-    for(let i=0;i<9;i++){
-        const n=cell+i,seed=n*13.17;if(rwVHash(seed+6)<.23)continue;
-        const z=n*17+2+rwVHash(seed+11)*13,side=rwVHash(seed+8)>.5?1:-1;
-        const cx=rwVoyageRiver(z)+side*rwVoyageWidth(z)*(.37+rwVHash(seed+3)*.26);
-        const size=.75+rwVHash(seed+12)*1.4,ell=.72+rwVHash(seed+5)*.95,drift=.18*Math.sin(t*.8+n);
-        if(Math.max(knownAt(cx,0,z),opticalAt(cx,0,z))<.13)continue;
-        const pc=point([cx,0,z]);if(!pc||pc.x<-90||pc.x>w+90||pc.y<-90||pc.y>h+90)continue;
-        for(let j=0;j<35;j++){
-            const a0=rwVHash(seed+j*1.73)*RW_VOYAGE_TAU,phase=rwVWrap(t*(.31+rwVHash(seed+j*3.8)*.31)+rwVHash(j+seed),1);
-            if(phase<.10||phase>.94)continue;
-            const r=size*(.25+.75*rwVHash(j*2.17+seed))*(.75+.3*phase),a=a0+side*t*(.65+.34/(r+.3)),b=a+side*(.08+.14*rwVHash(j*2+seed));
-            const zz=z+Math.sin(a)*r*ell+drift,xx=cx+Math.cos(a)*r+.14*Math.sin(a*2.7+t);
-            const z2=z+Math.sin(b)*r*ell+drift,x2=cx+Math.cos(b)*r+.14*Math.sin(b*2.7+t);
-            if(Math.abs(xx-rwVoyageRiver(zz))>rwVoyageWidth(zz)*.92)continue;
-            flow.push({a:[xx,.07,zz],b:[x2,.07,z2],k:rwVHash(seed+j*7)>.83?2:1});
-        }
-    }
-    flowBatch(flow,[["#79c9d52a",.65],["#9cd9df62",.8],["#c6f6f6a6",1.16]]);
-    // AR radar in the world plane, relative ticks rotate with the vessel heading.
-    function circle(cx,cz,r,y=.065){return Array.from({length:81},(_,i)=>{const a=i*RW_VOYAGE_TAU/80;return [cx+Math.sin(a)*r,y,cz+Math.cos(a)*r,];});}
-    if(ar>.01){
-        ctx.save();ctx.globalAlpha=ar;
-        for(const r of [2.3,3.75,5.2])curve(circle(pose.x,pose.z,r),"#50c3d68a",.72*q);
-        for(let i=0;i<72;i++){
-            const a=pose.heading+i*RW_VOYAGE_TAU/72,l=i%6===0?.38:.16;
-            segment([pose.x+Math.sin(a)*(5.2-l),.07,pose.z+Math.cos(a)*(5.2-l)],[pose.x+Math.sin(a)*5.2,.07,pose.z+Math.cos(a)*5.2],"#a1e9edb0",i%6===0?1.05*q:.62*q);
-        }
-        // North/east/south/west are absolute bearings; the zero/heading arrow follows the chosen course.
-        for(const [name,a] of [["N",0],["E",Math.PI/2],["S",Math.PI],["W",Math.PI*1.5]]){
-            const p=point([pose.x+Math.sin(a)*5.72,.15,pose.z+Math.cos(a)*5.72]);
-            if(p){ctx.font="700 "+Math.round(10*q)+"px system-ui";ctx.textAlign="center";ctx.fillStyle="#bcecf0";ctx.fillText(name,rwVClamp(p.x,12*q,w-12*q),rwVClamp(p.y,42*q,h-24*q));}
-        }
-        const f=[pose.x+pose.s*5.48,.08,pose.z+pose.c*5.48];
-        segment([pose.x+pose.s*3.4,.08,pose.z+pose.c*3.4],f,"#6df5eb",1.6*q);
-        const bearing=point([f[0],.18,f[2]]);if(bearing){ctx.font="700 "+Math.round(9*q)+"px monospace";ctx.fillStyle="#6df5eb";ctx.textAlign="center";ctx.fillText("000",bearing.x,bearing.y-3*q);}
-        const sweep=t*.59;segment([pose.x,.09,pose.z],[pose.x+Math.sin(sweep)*5.2,.09,pose.z+Math.cos(sweep)*5.2],"#b4baffad",1.2*q);
-        ctx.restore();
-    }
-    // A single outward wave travels to first terrain intersection and fades at finite range.
-    if(survey.rad>.3){
-        const fade=1-rwVSmooth((survey.rad-RW_SCAN_MAX*.78)/(RW_SCAN_MAX*.22)),pts=[];
-        for(let i=0;i<=survey.beams.length;i++){
-            const b=survey.beams[i%survey.beams.length];
-            if(survey.rad>b.hit+.32){
-                if(pts.length>1)curve(pts.splice(0),"rgba(111,191,214,"+(.35*fade)+")",1.0*q);else pts.length=0;
-                if(Math.abs(survey.rad-b.hit)<1.6&&i%2===0){
-                    const x=survey.origin[0]+b.dx*b.hit,z=survey.origin[2]+b.dz*b.hit,p=point([x,rwVoyageSurface(x,z)+.10,z]);
-                    if(p){ctx.fillStyle="rgba(237,167,82,"+(fade*.55)+")";ctx.fillRect(p.x-.9*q,p.y-.9*q,1.8*q,1.8*q);}
-                }
-            }else{
-                const x=survey.origin[0]+b.dx*survey.rad,z=survey.origin[2]+b.dz*survey.rad;
-                pts.push([x,.08+rwVoyageSurface(x,z),z]);
-            }
-        }
-        if(pts.length>1)curve(pts,"rgba(111,191,214,"+(.35*fade)+")",1.0*q);
-    }
-    // Fragmented foam, spreading from the stern along true past positions; no continuous wake ropes.
-    const wake=[];
-    for(let j=0;j<230;j++){
-        const seed=j*8.3,life=rwVWrap(t*.56+rwVHash(seed+2),1),d=.1+life*15,pp=rwVoyagePose(t-d*.39);
-        const side=rwVHash(seed+5)>.5?1:-1,r=rwVHash(seed+12),spread=(.42+d*(.18+.14*r))*side;
-        const offset=spread+(rwVHash(seed+7)-.5)*(.45+d*.13),back=2.65+d*.43;
-        const zz=pp.z-pp.c*back-pp.s*offset,xx=pp.x-pp.s*back+pp.c*offset;
-        const ch=rwVoyageChannel(zz,xx);if(Math.abs(xx-ch.x)>ch.w*.94)continue;
-        const len=.13+.55*rwVHash(seed+19),forward=-len,lat=side*len*(.23+r*.48);
-        const xx2=xx+pp.s*forward+pp.c*lat,zz2=zz+pp.c*forward-pp.s*lat;
-        wake.push({a:[xx,.05,zz],b:[xx2,.05,zz2],k:life>.68?0:life>.25?1:2});
-    }
-    for(const side of [-1,1])for(let j=0;j<22;j++){
-        const r=rwVHash(j*6.8+side),age=rwVWrap(t*1.7+rwVHash(j*3.1),1),s=.55+age*1.75,fore=2.8-age*3.6;
-        const xx=pose.x+pose.s*fore+pose.c*side*s,zz=pose.z+pose.c*fore-pose.s*side*s;
-        wake.push({a:[xx,.07+Math.sin(age*Math.PI)*(.13+wind*.14),zz],b:[xx+pose.c*side*.19-pose.s*.23,.065,zz-pose.s*side*.19-pose.c*.23],k:r>.7?2:1});
-    }
-    flowBatch(wake,[["#82cbd93d",.58],["#a1e9eb78",.77],["#d2f7f5b7",1.12]]);
-    // The fog mask is depth-ordered with terrain and water, and the noise drifts over all unsurveyed surfaces.
-    rwFogPaint(ctx,fogBuffer,w,h,t,weather.kind,aerial);
-    // Hull mesh, original Koru geometry, opaque enough to read against terrain; the lines maintain CAD identity.
-    const roll=.075*Math.sin(t*2.1)+.04*Math.sin(t*3.8)+wind*.06*Math.sin(t*2.4),bob=.14*Math.sin(t*2.7)+.05*Math.sin(t*4.6),pitch=.045*Math.sin(t*2.25);
-    function world([x,y,z]){const px=x*Math.cos(pitch)-y*Math.sin(pitch),py=x*Math.sin(pitch)+y*Math.cos(pitch),yy=py*Math.cos(roll)-z*Math.sin(roll),zz=py*Math.sin(roll)+z*Math.cos(roll);return [pose.x+pose.s*px+pose.c*zz,yy+.30+bob,pose.z+pose.c*px-pose.s*zz];}
-    const faces=model.faces.map(f=>{const pts=camera.clip(f.p.map(world),true);return {pts,kind:f.kind,d:pts.reduce((a,b)=>a+b.d,0)/(pts.length||1)};}).filter(f=>f.pts.length>=3).sort((a,b)=>b.d-a.d);
-    for(const f of faces)draw(f.pts,"#70b5c45c",.55*q,f.kind==="hull"?"#153e50e8":f.kind==="bridge"?"#183d4be9":"#255567ee",true);
-    const e=model.edges.map(v=>({pts:camera.clip([world(v.a),world(v.b)],false),major:v.major})).filter(v=>v.pts.length===2);
-    for(const v of e)draw(v.pts,v.major?"#a7eff4c5":"#6bcbdc5f",(v.major?1.14:.52)*q);
-    const a=world([-3.25,.18,-.63]),b=world([-3.25,.18,.63]);
-    ctx.save();ctx.shadowColor="#72efff";ctx.shadowBlur=5*q;segment(a,b,"#9af5f7",1.7*q);ctx.restore();
-    const shipLabel=point(world([-.4,1.5,0]));
-    if(shipLabel){
-        const p=point(world([-.4,.95,0]));ctx.save();ctx.strokeStyle="#8ae2e7";ctx.lineWidth=.8*q;
-        if(p&&scene===0){ctx.beginPath();ctx.arc(p.x,p.y,9*q,0,RW_VOYAGE_TAU);ctx.strokeStyle="#82e9ecaa";ctx.lineWidth=.85*q;ctx.stroke();} if(p&&scene<2){draw([p,{x:shipLabel.x+13*q,y:shipLabel.y-13*q},{x:shipLabel.x+29*q,y:shipLabel.y-13*q}],"#8ae2e7",.8*q);}
-        ctx.font="700 "+Math.round((scene===2?10:10.5)*q)+"px system-ui";ctx.textAlign=scene===2?"center":"left";ctx.fillStyle="#c5f5f6";ctx.shadowColor="#001724";ctx.shadowBlur=4;
-        ctx.fillText("RV KORU",Math.min(w-59*q,Math.max(5*q,shipLabel.x+(scene===2?0:31*q))),shipLabel.y-(scene===2?5:10)*q);ctx.restore();
-    }
-    // Atmospheric layers: independent visual simulation, nothing derived from the investment data.
-    if(clouds>.02){
-        for(let i=0;i<5;i++){
-            const cx=w*(rwVWrap(i*.277+t*.008,1.4)-.2),cy=h*(.11+i*.055),rx=w*(.13+(i%3)*.055);
-            const g=ctx.createRadialGradient(cx,cy,0,cx,cy,rx);g.addColorStop(0,"rgba(108,153,169,"+clouds*.20+")");g.addColorStop(1,"#7299a900");ctx.fillStyle=g;ctx.fillRect(cx-rx,cy-rx,rx*2,rx*2);
-        }
-    }
-    if(fog>.01){const g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,"rgba(86,132,145,"+fog+")");g.addColorStop(.62,"rgba(64,106,122,"+fog*.20+")");g.addColorStop(1,"#345e7400");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);}
-    const rain=level("RAIN")+level("STORM"),snow=level("SNOW");
-    for(let i=0;i<105;i++){
-        const x=rwVWrap(i*.61803398875+t*(.034+wind*.025),1)*w,y=rwVWrap(i*.371+t*(rain>.02?1.15:.13),1)*h;
-        if(rain>.02){draw([{x,y},{x:x-4*q*(1+wind),y:y-(12+i%5*3)*q}],"rgba(154,207,225,"+(rain*(.28+(i%4)*.055))+")",.7*q);}
-        if(snow>.02){ctx.fillStyle="rgba(214,240,246,"+(snow*(.25+(i%4)*.08))+")";ctx.beginPath();ctx.arc(x,y,.55+(i%3)*.35,0,RW_VOYAGE_TAU);ctx.fill();}
-    }
-    if(wind>.02)for(let i=0;i<26;i++){
-        const x=rwVWrap(i*.372+t*.33,1)*w,y=h*(.25+(i*.618%1)*.62);
-        draw([{x,y},{x:x+13*q,y:y-3*q},{x:x+25*q,y:y-3*q}],"rgba(121,203,216,"+wind*.32+")",.7*q);
-    }
-    // Lightning is a single soft local illumination, not a repeated screen flash.
-    if(weather.flash>0&&level("STORM")>.1){
-        ctx.save();ctx.globalAlpha=weather.flash*level("STORM")*.55;const x=w*.79;
-        draw([{x:x+12*q,y:h*.02},{x:x-5*q,y:h*.12},{x:x+5*q,y:h*.12},{x:x-14*q,y:h*.24}],"#bbc8ee",1.3*q);ctx.restore();
-    }
-    const vignette=ctx.createRadialGradient(w*.5,h*.48,Math.min(w,h)*.25,w*.5,h*.48,Math.max(w,h)*.78);
-    vignette.addColorStop(0,"#030b1100");vignette.addColorStop(1,"#02091175");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
-    // North-up local chart: surveyed water/land and historic track, unknown areas stay dark.
-    const mw=108*q,mh=127*q,mx=w-mw-8*q,my=36*q,scale=1.34*q;
-    ctx.save();ctx.beginPath();ctx.rect(mx,my,mw,mh);ctx.clip();ctx.fillStyle="#061522e8";ctx.fillRect(mx,my,mw,mh);
-    const mapX=x=>mx+mw*.5+(x-pose.x)*scale,mapY=z=>my+mh*.43-(z-pose.z)*scale;
-    const zzMin=pose.z-55,zzMax=pose.z+38;
-    // Approximate chart tiles reflect the same coverage function as the 3D world.
-    for(let z=zzMin;z<zzMax;z+=2.7)for(let x=pose.x-43;x<pose.x+43;x+=2.7){
-        const k=knownAt(x,rwVoyageSurface(x,z),z);if(k<.035)continue;
-        const wet=rwVoyageSurface(x,z)<.15;ctx.fillStyle=wet?"rgba(41,112,137,"+(.18+.42*k)+")":"rgba(34,75,88,"+(.10+.30*k)+")";
-        ctx.fillRect(mapX(x),mapY(z),2.8*scale,2.8*scale);
-    }
-    for(let z=zzMin;z<zzMax;z+=1.3){
-        const nz=z+1.3,branch=rwVoyageBranch(z),bn=rwVoyageBranch(nz);
-        const paths=[[rwVoyageRiver(z),rwVoyageRiver(nz)],...(branch&&bn?[[branch.x,bn.x]]:[])];
-        for(const [x,nx] of paths){const k=knownAt(x,0,z);if(k<.16)continue;ctx.strokeStyle="rgba(88,151,168,"+(.17+k*.37)+")";ctx.lineWidth=2.7*q;ctx.beginPath();ctx.moveTo(mapX(x),mapY(z));ctx.lineTo(mapX(nx),mapY(nz));ctx.stroke();}
-        if(z<pose.z){ctx.strokeStyle="#62aebaae";ctx.lineWidth=.88*q;ctx.beginPath();ctx.moveTo(mapX(rwVoyageCourse(z)),mapY(z));ctx.lineTo(mapX(rwVoyageCourse(Math.min(nz,pose.z))),mapY(Math.min(nz,pose.z)));ctx.stroke();}
-        else if(knownAt(rwVoyageCourse(z),0,z)>.35&&knownAt(rwVoyageCourse(nz),0,nz)>.35){ctx.strokeStyle="#9fe8ed";ctx.lineWidth=1.1*q;ctx.beginPath();ctx.moveTo(mapX(rwVoyageCourse(z)),mapY(z));ctx.lineTo(mapX(rwVoyageCourse(nz)),mapY(nz));ctx.stroke();}
-    }
-    const px=mapX(pose.x),py=mapY(pose.z);
-    ctx.beginPath();ctx.arc(px,py,RW_SCAN_MAX*scale,0,RW_VOYAGE_TAU);ctx.strokeStyle="#6bc5d24d";ctx.lineWidth=.65*q;ctx.stroke();
-    if(survey.rad>1){ctx.beginPath();ctx.arc(mapX(survey.origin[0]),mapY(survey.origin[2]),survey.rad*scale,0,RW_VOYAGE_TAU);ctx.strokeStyle="#98e1ed84";ctx.stroke();}
-    ctx.save();ctx.translate(px,py);ctx.rotate(pose.heading);ctx.beginPath();ctx.moveTo(0,-5*q);ctx.lineTo(3.1*q,4*q);ctx.lineTo(0,2*q);ctx.lineTo(-3.1*q,4*q);ctx.closePath();ctx.fillStyle="#c0f9f7";ctx.fill();ctx.restore();
-    ctx.fillStyle="#061522dc";ctx.fillRect(mx,my,mw,14*q);ctx.font="600 "+Math.round(8*q)+"px system-ui";ctx.fillStyle="#a0d6de";ctx.textAlign="left";ctx.textBaseline="middle";const currentBranch=rwVoyageBranch(pose.z),rb=currentBranch||rwVoyageBranch(pose.z+7);const decision=rb&&(currentBranch||knownAt(rwVoyageCourse(pose.z+7),0,pose.z+7)>.32);ctx.fillText(decision?"ROUTE "+(rb.chosen?"B":"A"):"NAV MAP",mx+5*q,my+7*q);ctx.textAlign="right";ctx.fillText("N ↑",mx+mw-5*q,my+7*q);
-    ctx.restore();ctx.strokeStyle="#4e849685";ctx.lineWidth=.75*q;ctx.strokeRect(mx,my,mw,mh);
-    const label=(language==="ko"?["광역 지형 탐색","선체 식별","AR 환경 탐지","항해 추적"]:["TERRAIN MAPPING","VESSEL ACQUISITION","SITUATIONAL AWARENESS","VOYAGE TRACKING"])[scene];
-    ctx.save();ctx.font="600 "+Math.round(9.5*q)+"px system-ui";ctx.textAlign="left";ctx.textBaseline="middle";
-    const barW=ctx.measureText(label).width+27*q;ctx.fillStyle="#071622d9";ctx.fillRect(8*q,8*q,barW,24*q);ctx.fillStyle="#65d4df";ctx.fillRect(8*q,8*q,2*q,24*q);ctx.fillStyle="#d0ecf1";ctx.fillText(label,17*q,20*q);
-    ctx.font="500 "+Math.round(8.5*q)+"px monospace";ctx.textAlign="right";ctx.fillStyle="#9ac0cc";ctx.fillText(weather.kind+" · SIM",w-10*q,20*q);
-    for(let k=0;k<4;k++){ctx.fillStyle=k===scene?"#78e0e7":"#436579";ctx.fillRect(w/2-23*q+k*12*q,h-12*q,9*q,2*q);}
-    ctx.restore();
-}
-
-
 let rwIntroAnimation;
-function initRiverWatchIntro(){
+function initRiverWatchIntro() {
     const intro=document.getElementById("intro");
     if(!intro||intro.classList.contains("rw-intro-v2"))return;
-    intro.classList.remove("koru-intro","intro-screen");intro.classList.add("rw-intro-v2","rw-voyage-intro");
+    intro.classList.remove("koru-intro","intro-screen");
+    intro.classList.add("rw-intro-v2");
     intro.innerHTML=`
       <div class="rw-intro-shell">
-        <div class="rw-voyage-header">
-          <div class="rw-voyage-brand" data-rw-no-translate>
-            <img src="icons/koru-mark.svg" alt=""><div><h1>RiverWatch</h1><p>RV KORU <span>·</span> v2.0 <a class="rw-version-link" href="./legacy/v1.2/index.html">Classic v1.2</a></p></div>
-          </div>
-          <div class="rw-intro-langs" role="group" aria-label="Language" data-rw-no-translate>
-            <button type="button" data-rw-lang="en" aria-label="English">EN</button><button type="button" data-rw-lang="ko" aria-label="한국어">KR</button>
-          </div>
+        <canvas class="rw-intro-art" aria-hidden="true"></canvas>
+        <div class="rw-intro-langs" role="group" aria-label="Language" data-rw-no-translate>
+          <button type="button" data-rw-lang="en" aria-label="English">EN</button>
+          <button type="button" data-rw-lang="ko" aria-label="한국어">KR</button>
         </div>
-        <div class="rw-intro-hero" aria-hidden="true"><canvas class="rw-intro-art"></canvas></div>
-        <div class="rw-voyage-bottom">
-          <div id="bootMonitor" class="rw-intro-boot" aria-live="polite" data-state="initializing">
-            <div class="rw-intro-boot-label">BOOT SEQUENCE</div>
-            <div id="bootStepInit" class="rw-intro-step active"><span class="boot-mark">●</span><span class="rw-intro-step-label">INITIALIZING</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
-            <div id="bootStepCore" class="rw-intro-step pending"><span class="boot-mark">●</span><span class="rw-intro-step-label">SYNCING CORE DATA</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
-            <div id="bootStepLogbook" class="rw-intro-step pending"><span class="boot-mark">●</span><span class="rw-intro-step-label">SYNCING LOGBOOK</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
-            <div id="bootStepReady" class="rw-intro-step pending"><span class="boot-mark">●</span><span class="rw-intro-step-label">BRIDGE READY</span><i class="rw-intro-meter" aria-hidden="true"></i></div>
-            <div id="bootFailureText" class="rw-intro-failure hidden">SYNC FAILED</div>
-            <button id="bootRetryBtn" class="rw-intro-retry" type="button" onclick="retryBoot()" disabled aria-disabled="true">↻ RETRY</button>
-          </div>
-          <button id="enterBridgeBtn" class="rw-intro-enter" type="button" onclick="showDashboard()" disabled><span>ENTER BRIDGE</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="rw-intro-identity" data-rw-no-translate>
+          <img src="icons/koru-mark.svg" alt="">
+          <div class="rw-intro-vessel">RV Koru</div>
+          <h1>RiverWatch</h1>
+          <div class="rw-intro-version"><i></i><span>v2.0</span><a class="rw-version-link" href="./legacy/v1.2/index.html">Classic v1.2</a><i></i></div>
         </div>
+        <div class="rw-intro-hero" aria-hidden="true"></div>
+        <div class="rw-intro-crew">
+          <div><span>Captain</span><b>NIMS</b></div>
+          <div><span>First Officer</span><b>ChatGPT</b></div>
+        </div>
+        <div class="rw-intro-philosophy"><p>Read the Wind.</p><p>Balance the Boat.</p><p>Stay the Course.</p></div>
+        <div id="bootMonitor" class="rw-intro-boot" aria-live="polite" data-state="initializing">
+          <div class="rw-intro-boot-label">BOOT SEQUENCE</div>
+          <div id="bootStepInit" class="rw-intro-step active"><span class="rw-intro-step-label">INITIALIZING</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
+          <div id="bootStepCore" class="rw-intro-step pending"><span class="rw-intro-step-label">SYNCING CORE DATA</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
+          <div id="bootStepLogbook" class="rw-intro-step pending"><span class="rw-intro-step-label">SYNCING LOGBOOK</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
+          <div id="bootStepReady" class="rw-intro-step pending"><span class="rw-intro-step-label">BRIDGE READY</span><i class="rw-intro-meter" aria-hidden="true"></i><span class="boot-mark">●</span></div>
+          <div id="bootFailureText" class="rw-intro-failure hidden">SYNC FAILED</div>
+          <button id="bootRetryBtn" class="rw-intro-retry" type="button" onclick="retryBoot()" disabled aria-disabled="true">↻ RETRY</button>
+        </div>
+        <button id="enterBridgeBtn" class="rw-intro-enter" type="button" onclick="showDashboard()" disabled><span>ENTER BRIDGE</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>`;
     const css=document.createElement("style");
     css.textContent=`
-#intro.rw-voyage-intro{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;position:relative!important;box-sizing:border-box!important;min-height:0!important;height:auto!important;padding:8px!important;overflow:visible!important;text-align:left;color:#e4f3f6;background:#07131e!important;font-family:Arial,Helvetica,sans-serif}
-#intro.rw-voyage-intro.hidden{display:none!important}
-#intro.rw-voyage-intro::before,#intro.rw-voyage-intro::after{display:none!important}
-#intro.rw-voyage-intro .rw-intro-shell{display:flex;flex-direction:column;width:min(100%,580px);min-width:0;max-width:100%;height:clamp(565px,calc(100vh - 70px),850px);height:clamp(565px,calc(100dvh - 70px),850px);overflow:hidden;isolation:isolate;background:#091923;border:1px solid #2e4c5c;border-radius:12px;box-shadow:0 10px 32px #03080d55;box-sizing:border-box}
-#intro.rw-voyage-intro .rw-voyage-header{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:12px 14px;flex:none;background:linear-gradient(120deg,#0e2634,#081821);border-bottom:1px solid #2a4e5d}
-#intro.rw-voyage-intro .rw-voyage-brand{display:flex;align-items:center;gap:8px;min-width:0}
-#intro.rw-voyage-intro .rw-voyage-brand img{width:37px;height:37px;object-fit:contain;flex:none;margin:0}
-#intro.rw-voyage-intro .rw-voyage-brand h1{margin:0;padding:0;font:750 clamp(19px,5.5vw,25px)/1.05 Arial,Helvetica,sans-serif;letter-spacing:-.035em;color:#e8f6fa;white-space:nowrap}
-#intro.rw-voyage-intro .rw-voyage-brand p{margin:3px 0 0;padding:0;font-size:10px;line-height:1.15;color:#8eb3c1;white-space:nowrap;letter-spacing:.025em}
-#intro.rw-voyage-intro .rw-voyage-brand p span{color:#4b8493}
-#intro.rw-voyage-intro .rw-version-link{font-size:9px;margin-left:4px;color:#8eafbb}
-#intro.rw-voyage-intro .rw-intro-langs{display:flex;align-items:center;gap:2px;border:1px solid #345260;border-radius:5px;background:#102430;padding:2px;flex:none}
-#intro.rw-voyage-intro .rw-intro-langs button{background:none;border:0;border-radius:3px;color:#8da7b5;min-width:27px;height:25px;padding:0 4px!important;margin:0!important;font:750 10px/1 Arial,sans-serif;box-shadow:none;cursor:pointer}
-#intro.rw-voyage-intro .rw-intro-langs button[aria-pressed=true]{color:#7ee1e9;background:#224454}
-#intro.rw-voyage-intro .rw-intro-hero{position:relative;display:block;flex:1 1 auto;min-height:160px;width:100%;overflow:hidden;background:radial-gradient(ellipse at center,#12354a,#06111b);border-bottom:1px solid #2e5867}
-#intro.rw-voyage-intro .rw-intro-art{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
-#intro.rw-voyage-intro .rw-voyage-bottom{flex:none;padding:10px 13px 12px;background:linear-gradient(180deg,#0b202c,#081821);display:flex;flex-direction:column;gap:9px}
-#intro.rw-voyage-intro .rw-intro-boot{padding:0;margin:0;text-align:left}
-#intro.rw-voyage-intro .rw-intro-boot-label{font:700 10px/1.2 Arial,sans-serif;color:#8bb7c6;letter-spacing:.12em;display:flex;align-items:center;gap:10px;margin:0 0 5px}
-#intro.rw-voyage-intro .rw-intro-boot-label::after{content:"";height:1px;background:#2d4d5c;flex:1}
-#intro.rw-voyage-intro .rw-intro-step{display:grid;grid-template-columns:17px minmax(0,1fr) minmax(23px,28%);gap:9px;align-items:center;min-height:24px;font:650 11px/1.1 Arial,sans-serif;color:#718b9c;letter-spacing:.035em}
-#intro.rw-voyage-intro .rw-intro-step-label{overflow-wrap:anywhere}
-#intro.rw-voyage-intro .rw-intro-step .boot-mark{display:flex!important;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid #425e70;color:#5c7e8e;font:700 9px/1 system-ui;margin:0;animation:none!important}
-#intro.rw-voyage-intro .rw-intro-step.active{color:#b0eff4}
-#intro.rw-voyage-intro .rw-intro-step.active .boot-mark{border-color:#6ce2e9;color:#6ce2e9}
-#intro.rw-voyage-intro .rw-intro-step.done{color:#d7eaed}
-#intro.rw-voyage-intro .rw-intro-step.done .boot-mark{background:#72dce4;color:#082a35;border-color:#72dce4}
-#intro.rw-voyage-intro .rw-intro-step.failed{color:#ffb39b}
-#intro.rw-voyage-intro .rw-intro-step.failed .boot-mark{border-color:#df937c;color:#ffad97}
-#intro.rw-voyage-intro .rw-intro-meter{display:block;width:100%;height:2px;background:#254451;overflow:hidden;position:relative}
-#intro.rw-voyage-intro .rw-intro-meter::after{content:"";position:absolute;inset:0;transform:scaleX(0);transform-origin:left;background:#64d8e5}
-#intro.rw-voyage-intro .rw-intro-step.done .rw-intro-meter::after{transform:scaleX(1);background:#73cfd1;transition:transform .3s ease}
-#intro.rw-voyage-intro .rw-intro-step.active .rw-intro-meter::after{transform:translateX(70%) scaleX(.25)}
-#intro.rw-voyage-intro .rw-intro-step.failed .rw-intro-meter::after{transform:scaleX(1);background:#e99180}
-#intro.rw-voyage-intro .rw-intro-failure{font-size:11px;color:#ffb39b;font-weight:700;text-align:center;margin:4px 0}
-#intro.rw-voyage-intro .rw-intro-retry{display:block;width:100%;font:700 12px Arial,sans-serif;color:#ffc7ad;background:#28232a;border:1px solid #86524b;border-radius:5px;padding:7px!important;margin:4px 0!important;cursor:pointer}
-#intro.rw-voyage-intro .rw-intro-retry:disabled{display:none!important}
-#intro.rw-voyage-intro .rw-intro-enter{display:flex!important;align-items:center;justify-content:center;gap:12px;position:relative;margin:0!important;padding:0 14px!important;width:100%;min-height:46px;height:46px;border:1px solid #6ce4ec;border-radius:7px;background:linear-gradient(180deg,#1a4453,#0b2936);box-shadow:inset 0 0 15px #36c7cf18;color:#dcfaff;font:800 14px/1 Arial,sans-serif;letter-spacing:.12em;cursor:pointer}
-#intro.rw-voyage-intro .rw-intro-enter:not(:disabled){box-shadow:0 0 13px #44cce825,inset 0 0 16px #44cce81a}
-#intro.rw-voyage-intro .rw-intro-enter:disabled{background:#0d202c;border-color:#3b5667;color:#648290;box-shadow:none;cursor:wait}
-#intro.rw-voyage-intro .rw-intro-enter svg{width:20px;height:20px;flex:none}
-#intro.rw-voyage-intro button:focus-visible{outline:2px solid #9cebf1;outline-offset:2px}
-@media(max-width:640px) and (min-height:460px){
- #intro.rw-voyage-intro{--rw-auth-footer:0px;box-sizing:border-box!important;height:calc(100vh - var(--rw-auth-footer))!important;height:calc(100dvh - var(--rw-auth-footer))!important;padding:max(5px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-right)) 5px max(5px,env(safe-area-inset-left))!important;overflow:hidden!important}
- body:not([data-rw-locked]) #intro.rw-voyage-intro{--rw-auth-footer:calc(50px + env(safe-area-inset-bottom))}
- #intro.rw-voyage-intro .rw-intro-shell{height:100%;max-height:100%;overflow:auto;overscroll-behavior:contain;border-radius:9px}
- #intro.rw-voyage-intro .rw-voyage-header{padding:8px 10px}
- #intro.rw-voyage-intro .rw-voyage-brand img{width:33px;height:33px}
- #intro.rw-voyage-intro .rw-voyage-bottom{padding:8px 10px 9px;gap:7px}
- #intro.rw-voyage-intro .rw-intro-step{min-height:22px;font-size:10px}
- #intro.rw-voyage-intro .rw-intro-enter{min-height:44px;height:44px;position:sticky;bottom:0}
-}
-@media(max-width:640px) and (min-height:460px) and (max-height:560px){
- #intro.rw-voyage-intro .rw-intro-hero{min-height:125px}
- #intro.rw-voyage-intro .rw-voyage-header{padding:6px 8px}
- #intro.rw-voyage-intro .rw-voyage-bottom{padding:6px 8px;gap:5px}
- #intro.rw-voyage-intro .rw-intro-step{min-height:19px}
-}
-@media(max-width:340px){#intro.rw-voyage-intro .rw-version-link{font-size:8px;margin-left:2px}#intro.rw-voyage-intro .rw-voyage-brand img{width:28px;height:28px}#intro.rw-voyage-intro .rw-voyage-brand{gap:5px}}
-@media(prefers-reduced-motion:reduce){#intro.rw-voyage-intro .rw-intro-meter::after{transition:none!important}}
+#intro.rw-intro-v2{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;min-height:100vh!important;min-height:100svh!important;height:auto!important;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))!important;overflow:visible!important;position:relative!important;text-align:center;color:#eaf8ff;font-family:Arial,Helvetica,sans-serif;background:radial-gradient(ellipse at 50% 35%,#102739 0%,#081725 52%,#080f1a 100%)!important}
+#intro.rw-intro-v2.hidden{display:none!important}
+#intro.rw-intro-v2::before,#intro.rw-intro-v2::after{display:none!important}
+#intro.rw-intro-v2 .rw-intro-shell{width:min(100%,460px);min-width:0;position:relative;overflow:hidden;isolation:isolate;display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px 18px 18px;box-sizing:border-box;border:1px solid #365b6d;border-radius:18px;background:#081b2a;box-shadow:0 8px 28px #020a1466}
+#intro.rw-intro-v2 .rw-intro-art{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+#intro.rw-intro-v2 .rw-intro-shell>:not(canvas){position:relative;z-index:1;width:100%;min-width:0}
+#intro.rw-intro-v2 .rw-intro-langs{position:absolute!important;top:10px;right:10px;width:auto!important;display:flex;gap:2px;padding:2px;border:1px solid #38586b;border-radius:7px;background:#102837;z-index:3!important}
+#intro.rw-intro-v2 .rw-intro-langs button{border:none;border-radius:4px;min-width:30px;height:27px;margin:0!important;padding:0 5px!important;box-shadow:none;background:none;color:#92aabb;font-size:11px;line-height:1;font-weight:750;cursor:pointer}
+#intro.rw-intro-v2 .rw-intro-langs button[aria-pressed=true]{background:#1a4052;color:#66e1f5}
+#intro.rw-intro-v2 .rw-intro-identity{display:flex;align-items:center;flex-direction:column;gap:3px;padding:1px 0 0;font-weight:700}
+#intro.rw-intro-v2 .rw-intro-identity img{width:clamp(54px,16vw,76px);height:clamp(54px,16vw,76px);object-fit:contain;filter:drop-shadow(0 0 12px #5cd8d02b);margin:0}
+#intro.rw-intro-v2 .rw-intro-vessel{font-size:14px;color:#9ebacb;font-weight:700;letter-spacing:.055em}
+#intro.rw-intro-v2 h1{font-family:inherit;font-size:clamp(32px,9.4vw,44px);line-height:1.02;letter-spacing:-.045em;color:#edfaff;font-weight:800;padding:0;margin:0}
+#intro.rw-intro-v2 .rw-intro-version{display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;font-weight:600;line-height:1.25;color:#82beca}
+#intro.rw-intro-v2 .rw-intro-version i{display:block;width:42px;height:1px;background:linear-gradient(90deg,transparent,#3d849b)}
+#intro.rw-intro-v2 .rw-intro-version i:last-child{transform:scaleX(-1)}
+#intro.rw-intro-v2 .rw-intro-hero{height:clamp(168px,45vw,230px);flex:none}
+#intro.rw-intro-v2 .rw-intro-crew{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:0;border-top:1px solid #33556b99;border-bottom:1px solid #33556b99;padding:9px 0;background:#0a1d2bd9;border-radius:6px}
+#intro.rw-intro-v2 .rw-intro-crew>div{display:flex;flex-direction:column;align-items:center;gap:5px;line-height:1.12}
+#intro.rw-intro-v2 .rw-intro-crew>div+div{border-left:1px solid #33556b}
+#intro.rw-intro-v2 .rw-intro-crew span{color:#93b4c3;font-size:11px;font-weight:650}
+#intro.rw-intro-v2 .rw-intro-crew b{color:#e9f7fd;font-size:15px;font-weight:750}
+#intro.rw-intro-v2 .rw-intro-philosophy{font-size:clamp(15px,4.2vw,19px);font-weight:600;color:#dceef5;line-height:1.4;letter-spacing:-.02em;padding:1px 0}
+#intro.rw-intro-v2 .rw-intro-philosophy p{margin:0;padding:0}
+#intro.rw-intro-v2 .rw-intro-philosophy p:last-child{color:#88e1ec;font-weight:750}
+#intro.rw-intro-v2 .rw-intro-boot{border:1px solid #335769;border-radius:12px;background:#0a1c2bea;box-shadow:inset 0 0 20px #102e3e44;padding:9px 10px 7px;text-align:left}
+#intro.rw-intro-v2 .rw-intro-boot-label{color:#86b6c7;font-size:10px;font-weight:750;letter-spacing:.085em;margin:0 0 5px}
+#intro.rw-intro-v2 .rw-intro-step{display:grid;grid-template-columns:minmax(0,1fr) minmax(27px,25%) 19px;align-items:center;gap:8px;min-height:26px;border-top:1px solid #26445699;color:#7d96a9;font-size:clamp(10px,2.8vw,12px);font-weight:700;line-height:1.15}
+#intro.rw-intro-v2 .rw-intro-step-label{min-width:0;overflow-wrap:anywhere}
+#intro.rw-intro-v2 .rw-intro-meter{height:3px;display:block;border-radius:4px;position:relative;background:#294655;overflow:hidden}
+#intro.rw-intro-v2 .rw-intro-meter::after{position:absolute;content:"";inset:0;background:#54daec;transform:scaleX(0);transform-origin:left}
+#intro.rw-intro-v2 .rw-intro-step.done{color:#d8f1f4}
+#intro.rw-intro-v2 .rw-intro-step.done .rw-intro-meter::after{transform:scaleX(1);background:#55cdb4}
+#intro.rw-intro-v2 .rw-intro-step.active{color:#70e5fa}
+#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{transform:translateX(-100%) scaleX(.45);animation:rwIntroLoad 1.3s ease-in-out infinite}
+#intro.rw-intro-v2 .rw-intro-step.failed{color:#ffad91}
+#intro.rw-intro-v2 .rw-intro-step.failed .rw-intro-meter::after{background:#ff8f80;transform:scaleX(1)}
+#intro.rw-intro-v2 .rw-intro-step .boot-mark{display:flex!important;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;font-size:10px;line-height:1;color:#7395a7;border:1px solid #365368;margin:0;animation:none!important}
+#intro.rw-intro-v2 .rw-intro-step.done .boot-mark{color:#63e2bf;border-color:#50cfad;background:#17433c}
+#intro.rw-intro-v2 .rw-intro-step.active .boot-mark{color:#6de5fa;border-color:#60cce9}
+#intro.rw-intro-v2 .rw-intro-step.failed .boot-mark{color:#ffa28c;border-color:#d47d69}
+#intro.rw-intro-v2 .rw-intro-failure{color:#ffae91;font-size:12px;font-weight:700;padding:6px 0 2px;text-align:center}
+#intro.rw-intro-v2 .rw-intro-retry{width:100%;display:block;background:#2a2630;color:#ffc2a4;border:1px solid #a17060;padding:8px 0!important;border-radius:7px;margin:5px 0 0!important;font-size:12px;cursor:pointer}
+#intro.rw-intro-v2 .rw-intro-retry:disabled{display:none!important}
+#intro.rw-intro-v2 .rw-intro-enter{display:flex!important;align-items:center;justify-content:center;position:relative!important;gap:10px;height:48px;min-height:48px;border-radius:10px;margin:0!important;padding:0 14px!important;width:100%;font-size:16px;letter-spacing:.05em;font-weight:800;line-height:1.15;color:#cff9ff;border:1px solid #50cede;background:linear-gradient(180deg,#174a5f,#0c2738);box-shadow:inset 0 0 18px #41dded20;cursor:pointer}
+#intro.rw-intro-v2 .rw-intro-enter:not(:disabled){box-shadow:inset 0 0 18px #41dded24,0 0 12px #38d2e71e;color:#dffbff;overflow:hidden}
+#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,#8aeaff22 48%,transparent 64%);transform:translateX(-100%);animation:rwIntroReadyPass 3s ease-in-out infinite;pointer-events:none}
+@keyframes rwIntroReadyPass{0%,25%{transform:translateX(-100%)}80%,100%{transform:translateX(100%)}}
+#intro.rw-intro-v2 .rw-intro-enter:disabled{color:#718d9e;background:#0f2534;border-color:#345366;cursor:wait;box-shadow:none}
+#intro.rw-intro-v2 .rw-intro-enter svg{width:20px;height:20px;flex:none}
+#intro.rw-intro-v2 button:focus-visible{outline:2px solid #76eafa;outline-offset:3px}
+@keyframes rwIntroLoad{0%{transform:translateX(-60%) scaleX(.35)}100%{transform:translateX(110%) scaleX(.35)}}
+@media(max-width:360px){#intro.rw-intro-v2 .rw-intro-shell{gap:8px;padding:13px 12px}#intro.rw-intro-v2 .rw-intro-langs{top:7px;right:7px}#intro.rw-intro-v2 .rw-intro-langs button{min-width:27px;height:25px}#intro.rw-intro-v2 .rw-intro-hero{height:150px}#intro.rw-intro-v2 .rw-intro-step{gap:5px}#intro.rw-intro-v2 .rw-intro-meter{height:3px}}
+@media(max-height:690px) and (max-width:640px){#intro.rw-intro-v2 .rw-intro-shell{gap:7px;padding-top:12px;padding-bottom:12px}#intro.rw-intro-v2 .rw-intro-identity img{width:51px;height:51px}#intro.rw-intro-v2 .rw-intro-hero{height:146px}#intro.rw-intro-v2 .rw-intro-crew{padding:6px 0}#intro.rw-intro-v2 .rw-intro-step{min-height:24px}#intro.rw-intro-v2 .rw-intro-enter{height:44px;min-height:44px}}
+@media(prefers-reduced-motion:reduce){#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{animation-duration:2s}#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{animation-duration:4.4s}}
 `;
     document.head.append(css);
+    intro.querySelectorAll("[data-rw-lang]").forEach(b=>b.addEventListener("click",()=>rwSetLanguage(b.dataset.rwLang)));
     const shell=intro.querySelector(".rw-intro-shell"),hero=intro.querySelector(".rw-intro-hero"),canvas=intro.querySelector("canvas"),ctx=canvas.getContext("2d");
+    if(!ctx)return;
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
-    const model=rwCreateIntroTwinModel(),weather=rwCreateVoyageWeather();
-    let w=0,h=0,raf=0,last=null,t=0,frameMs=45,hasFrame=false,lastDpr=0;
+    let width=1,height=1,heroY=1,heroH=1,raf=0,last=null,t=0;
+    const line=(x,y,a,b,color,w=1)=>{ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(a,b);ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke()};
+    const ring=(x,y,r,color,w=1)=>{ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke()};
     function draw(){
-        if(!ctx||w<2||h<2)return;
-        const started=performance.now(),state=weather(t);
-        // Reduced-motion mode keeps the requested voyage active, at a gentle pace and without lightning.
-        if(reduced.matches)state.flash=0;
-        rwDrawVoyage(ctx,model,w,h,t,state,typeof rwLanguage==="undefined"?"en":rwLanguage);
-        frameMs=rwVMix(frameMs,Math.max(reduced.matches?70:30,Math.min(110,(performance.now()-started)*1.10)),.20);
-        hasFrame=true;
+        const w=width,h=height,cy=heroY+heroH*.5,cx=w*.5,R=Math.max(8,Math.min(w*.285,heroH*.43)),q=w/390, tau=Math.PI*2;
+        ctx.clearRect(0,0,w,h);
+        const bg=ctx.createRadialGradient(cx,cy,R*.1,cx,cy,Math.max(h*.8,w));bg.addColorStop(0,"#0a2e43");bg.addColorStop(.38,"#081e30");bg.addColorStop(1,"#071421");ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+        // Moving bathymetric contours in two depth layers, kept subordinate to the text.
+        for(let i=0;i<2;i++){
+            const side=i===0?1:-1,base=i===0?0:w;
+            for(let k=0;k<18;k++){
+                ctx.beginPath();
+                for(let j=0;j<=86;j++){
+                    const y=j*h/86,v=y/q;
+                    const fold=31*Math.sin(v*.014+i*1.3+t*.43)+23*Math.sin(v*.036+k*.18-t*.57);
+                    const neck=33*Math.exp(-Math.pow((y-cy)/(R*1.5),2));
+                    const x=base+side*q*(k*6.4+fold+neck+10*Math.cos(v*.057+k*.11+t*.3));
+                    if(j)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+                }
+                ctx.strokeStyle=k%5===0?"#33a1c47a":"#246f9845";ctx.lineWidth=k%5===0?1.05:.65;ctx.stroke();
+            }
+        }
+        // Flow filaments and directional particles pass around the compass.
+        const flow=(x,lane)=>cy+(lane-7)*R*.145+R*.28*Math.sin(x/(R*.56)+lane*.23-t*.94)+R*.085*Math.sin(x/(R*.23)-t*1.45+lane*.72);
+        for(let k=0;k<15;k++){
+            ctx.beginPath();
+            for(let j=0;j<=56;j++){let x=j*w/56,y=flow(x,k);j?ctx.lineTo(x,y):ctx.moveTo(x,y)}
+            ctx.strokeStyle=k%4===0?"#51cde778":"#2e809b36";ctx.lineWidth=k%4===0?1:.7;ctx.stroke();
+        }
+        for(let k=0;k<49;k++){
+            const x=(k*37*q+t*(37+((k*7)%5)*11)*q)%w,lane=k%15,y=flow(x,lane),slope=(flow(x+2,lane)-flow(x-2,lane))/4;
+            const a=Math.atan(slope),len=(5+(k%5)*2)*q;
+            ctx.globalAlpha=.35+.45*(.5+.5*Math.sin(t*.8+k*.61));
+            line(x-Math.cos(a)*len,y-Math.sin(a)*len,x,y,"#76e6ff",.8);
+        }
+        ctx.globalAlpha=1;
+        const mask=ctx.createRadialGradient(cx,cy,R*.18,cx,cy,R*1.35);mask.addColorStop(0,"#071c2ded");mask.addColorStop(.72,"#0a2032b8");mask.addColorStop(1,"#081a2a00");ctx.fillStyle=mask;ctx.fillRect(cx-R*1.4,cy-R*1.4,R*2.8,R*2.8);
+        ring(cx,cy,R*1.08,"#2a6a8075",.8);ring(cx,cy,R,"#5ce6f6c0",1.4);ring(cx,cy,R*.77,"#33758a",.8);ring(cx,cy,R*.47,"#27667c",.8);ring(cx,cy,R*.21,"#4999aa",.7);
+        for(let k=0;k<72;k++){const a=k*tau/72,len=k%9===0?.15:k%3===0?.083:.037;
+            line(cx+Math.cos(a)*R*(1-len),cy+Math.sin(a)*R*(1-len),cx+Math.cos(a)*R,cy+Math.sin(a)*R,k%9===0?"#b9eef0":"#568fa5",k%9===0?1.2:.7)}
+        line(cx-R*.91,cy,cx+R*.91,cy,"#54b6d15b",.8);line(cx,cy-R*.91,cx,cy+R*.91,"#54b6d15b",.8);
+        ctx.font="600 "+Math.max(10,13*q)+"px Arial, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#bbecf2";
+        ctx.fillText("N",cx,cy-R-10*q);ctx.fillText("S",cx,cy+R+10*q);ctx.fillText("W",cx-R-13*q,cy);ctx.fillText("E",cx+R+13*q,cy);
+        const scan=(t*2.35)%tau-Math.PI/2;
+        ctx.save();ctx.beginPath();ctx.arc(cx,cy,R*.98,0,tau);ctx.clip();
+        for(let j=0;j<25;j++){ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,R,scan-(j+1)*.046,scan-j*.046);ctx.closePath();ctx.fillStyle="#55d9f4";ctx.globalAlpha=.28*(1-j/25);ctx.fill()}
+        ctx.globalAlpha=.68;line(cx,cy,cx+Math.cos(scan)*R,cy+Math.sin(scan)*R,"#73e9fa",1);ctx.restore();
+        for(let a=0;a<4;a++){ctx.beginPath();ctx.arc(cx,cy,R*1.07,a*Math.PI/2+.19,a*Math.PI/2+.47);ctx.strokeStyle="#64e0f0b9";ctx.lineWidth=1.7;ctx.stroke()}
+        for(let k=0;k<2;k++){const pulse=(t*.66+k*.5)%1;ctx.save();ctx.globalAlpha=(1-pulse)*.63;ring(cx,cy,R*(.17+pulse*.81),"#71e7f6",1.15);ctx.restore();}
+        // Radar targets brighten as the scan passes, keeping the boot scene active.
+        for(let k=0;k<5;k++){
+            const angle=-2.7+k*1.17, radius=R*(.39+(k%3)*.18);
+            const dist=(scan-angle+tau*4)%tau;
+            const glow=Math.exp(-dist*2.6);
+            const x=cx+Math.cos(angle)*radius,y=cy+Math.sin(angle)*radius;
+            ctx.save();ctx.globalAlpha=.20+.8*glow;ctx.shadowColor="#73eaff";ctx.shadowBlur=glow*10*q;
+            ctx.fillStyle="#b6fbff";ctx.beginPath();ctx.arc(x,y,(1.35+glow*1.35)*q,0,tau);ctx.fill();ctx.restore();
+        }
+        ctx.save();ctx.globalAlpha=.84;ctx.beginPath();ctx.arc(cx,cy,R*1.12,scan*.55,scan*.55+.68);ctx.strokeStyle="#71e7f6";ctx.lineWidth=2;ctx.stroke();ctx.restore();
+        ctx.save();ctx.translate(cx,cy+Math.sin(t*1.5)*q*1.5);ctx.rotate(Math.sin(t*1.10)*.26+Math.sin(t*1.9)*.06);
+        ctx.shadowColor="#5be8ff";ctx.shadowBlur=9*q;
+        const z=R*.34;ctx.beginPath();ctx.moveTo(z,0);ctx.lineTo(-z*.66,-z*.53);ctx.lineTo(-z*.21,0);ctx.lineTo(-z*.66,z*.53);ctx.closePath();const fill=ctx.createLinearGradient(0,-z,0,z);fill.addColorStop(0,"#d9feff");fill.addColorStop(.52,"#7ae9fa");fill.addColorStop(1,"#1889ac");ctx.fillStyle=fill;ctx.fill();ctx.restore();
+    }
+    function size(){
+        const box=shell.getBoundingClientRect(),radar=hero.getBoundingClientRect();
+        if(box.width<1||box.height<1)return;
+        width=box.width;height=box.height;heroY=radar.top-box.top;heroH=radar.height;
+        const dpr=Math.min(2,devicePixelRatio||1);
+        canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);draw();sync();
     }
     function canAnimate(){
-        if(!ctx||document.hidden||intro.classList.contains("hidden"))return false;
-        const r=hero.getBoundingClientRect();return r.width>1&&r.height>1;
+        if(document.hidden||intro.classList.contains("hidden"))return false;
+        const r=hero.getBoundingClientRect();return r.width>0&&r.height>0&&(r.bottom??r.height)>0&&(r.top??0)<(window.innerHeight||height);
     }
-    function measure(){
-        const r=hero.getBoundingClientRect();if(!ctx||r.width<2||r.height<2)return false;
-        const dpr=Math.min(1.15,devicePixelRatio||1),nw=Math.round(r.width),nh=Math.round(r.height);
-        if(nw!==w||nh!==h||lastDpr!==dpr){
-            w=nw;h=nh;lastDpr=dpr;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);hasFrame=false;
-        }
-        return true;
-    }
-    function tick(now){
-        raf=0;if(!canAnimate()){last=null;return;}
-        if(!w||!h)measure();
-        if(last===null){last=now;if(!hasFrame)draw();}
-        else if(now-last>=frameMs){
-            t+=Math.min(.5,(now-last)/1000)*(reduced.matches?.60:1);last=now;draw();
-        }
-        if(canAnimate())raf=requestAnimationFrame(tick);
-    }
-    function sync(){
-        if(canAnimate()){
-            if(!raf){measure();last=null;raf=requestAnimationFrame(tick);}
-        }else{if(raf)cancelAnimationFrame(raf);raf=0;last=null;}
-    }
-    function size(){measure();sync();}
-    intro.querySelectorAll("[data-rw-lang]").forEach(b=>b.addEventListener("click",()=>{rwSetLanguage(b.dataset.rwLang);if(canAnimate())draw();}));
+    function tick(now){raf=0;if(!canAnimate()){last=null;return;}const interval=reduced.matches?50:33;if(last===null){last=now;draw();}else if(now-last>=interval){t+=Math.min(.15,(now-last)/1000)*(reduced.matches?.85:1);last=now;draw()}raf=requestAnimationFrame(tick)}
+    function sync(){if(canAnimate()){if(!raf){last=null;raf=requestAnimationFrame(tick)}}else if(raf){cancelAnimationFrame(raf);raf=0;last=null}}
     rwIntroAnimation={size,sync};
-    if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(size);observer.observe(shell);observer.observe(hero);}
-    if(typeof IntersectionObserver!=="undefined")new IntersectionObserver(size).observe(hero);
-    // Authentication and bridge visibility can change after the initial layout on mobile.
-    if(typeof MutationObserver!=="undefined"){
-        const observer=new MutationObserver(size);
-        observer.observe(intro,{attributes:true,attributeFilter:["class","hidden","style"]});
-        observer.observe(document.body,{attributes:true,attributeFilter:["data-rw-locked","data-rw-auth-stage"]});
-    }
-    window.addEventListener("resize",size,{passive:true});window.addEventListener("pageshow",size);document.addEventListener("visibilitychange",size);
-    reduced.addEventListener?.("change",()=>{last=null;sync();});
+    if(typeof ResizeObserver!=="undefined"){const observer=new ResizeObserver(size);observer.observe(shell);observer.observe(hero)}
+    if(typeof IntersectionObserver!=="undefined")new IntersectionObserver(sync).observe(hero);
+    window.addEventListener("resize",size,{passive:true});window.addEventListener("scroll",sync,{passive:true,capture:true});window.addEventListener("pageshow",sync);document.addEventListener("visibilitychange",sync);reduced.addEventListener?.("change",sync);
     size();
 }
