@@ -14,15 +14,47 @@ const width=z=>78+20*Math.sin(z*.007+1.3)+10*Math.sin(z*.015+2);
 const branches=[{a:90,b:580,s:-1,w:32,d:143},{a:380,b:970,s:1,w:37,d:152},{a:940,b:1420,s:-1,w:28,d:128},{a:1190,b:1880,s:1,w:39,d:172},{a:1750,b:2300,s:-1,w:35,d:153},{a:2130,b:2600,s:1,w:42,d:166}];
 function branchAt(b,z){const t=clamp((z-b.a)/(b.b-b.a));return main(z)+b.s*b.d*1.77*Math.pow(Math.sin(Math.PI*t),1.25)}
 function route(z){let x=main(z);for(let n=0;n<branches.length;n++){const b=branches[n];if(n%2===0&&z>b.a&&z<b.b)x=branchAt(b,z)}return x}
-function channels(z){let a=[[main(z),width(z), (main(z+1)-main(z-1))/2]];
- for(const b of branches)if(z>b.a-20&&z<b.b+20){a.push([branchAt(b,z),b.w*1.44*(.62+.38*Math.sin(Math.PI*clamp((z-b.a)/(b.b-b.a)))),(branchAt(b,z+1)-branchAt(b,z-1))/2])}
- return a;
-}
+// A continuous, non-circular world: the far estuary and lower basin connect two winding reaches.
+const LOOP_A=125,LOOP_B=2350;
+const returnX=z=>355+51*Math.sin(z*.0048+1.75)+26*Math.sin(z*.0112-.7);
+const slope=(fn,z)=>(fn(z+1)-fn(z-1))/2;
+function cap(a,b,dir){let p0=[a(LOOP_B),LOOP_B],p3=[b(LOOP_B),LOOP_B];if(dir<0){p0=[a(LOOP_A),LOOP_A];p3=[b(LOOP_A),LOOP_A]}
+ let y=p0[1],d=190*dir,p1=[p0[0]+slope(a,y)*d,y+d],p2=[p3[0]+slope(b,y)*d,y+d],out=[];
+ for(let k=0;k<=38;k++){let t=k/38,u=1-t;out.push([u*u*u*p0[0]+3*u*u*t*p1[0]+3*u*t*t*p2[0]+t*t*t*p3[0],u*u*u*p0[1]+3*u*u*t*p1[1]+3*u*t*t*p2[1]+t*t*t*p3[1]])}return out}
+const northCap=cap(route,returnX,1),southCap=cap(returnX,route,-1);
+function channels(z){let a=[[main(z),width(z),(main(z+1)-main(z-1))/2,1]];
+ for(const b of branches)if(z>b.a-20&&z<b.b+20)a.push([branchAt(b,z),b.w*1.44*(.62+.38*Math.sin(Math.PI*clamp((z-b.a)/(b.b-b.a)))),slope(q=>branchAt(b,q),z),1]);
+ if(z>LOOP_A-40&&z<LOOP_B+40)a.push([returnX(z),63+15*Math.sin(z*.008+1),slope(returnX,z),-1]);
+ return a}
+function capField(x,z){let best=null;
+ for(const cap of [northCap,southCap]){if(Math.abs(z-cap[0][1])>260)continue;for(let i=1;i<cap.length;i++){let a=cap[i-1],b=cap[i],dx=b[0]-a[0],dz=b[1]-a[1],l=dx*dx+dz*dz,k=clamp(((x-a[0])*dx+(z-a[1])*dz)/l),d=Math.hypot(x-a[0]-k*dx,z-a[1]-k*dz)-65;if(!best||d<best.d)best={d,vx:dx/Math.sqrt(l),vz:dz/Math.sqrt(l)}}}return best}
+let basePath=[];for(let z=LOOP_A;z<LOOP_B;z+=12)basePath.push([route(z),z]);basePath.push(...northCap);
+for(let z=LOOP_B-12;z>LOOP_A;z-=12)basePath.push([returnX(z),z]);basePath.push(...southCap.slice(0,-1));
+function pathDistance(x,z,pts=basePath){let d=1e9;for(let i=0;i<pts.length;i++){let a=pts[i],b=pts[(i+1)%pts.length];if(Math.abs(a[1]-z)>200&&Math.abs(b[1]-z)>200)continue;let dx=b[0]-a[0],dz=b[1]-a[1],l=dx*dx+dz*dz;if(!l)continue;let q=clamp(((x-a[0])*dx+(z-a[1])*dz)/l);d=Math.min(d,Math.hypot(x-a[0]-q*dx,z-a[1]-q*dz))}return d}
 const islands=[];
-for(let i=0;i<44;i++){const z=100+i*54+hash(i,62)*34,x=main(z)+(i%2?1:-1)*(width(z)*(.60+hash(i,7)*.30)), rx=9+hash(i,5)*13,rz=11+hash(i,8)*23;
- if(Array.from({length:9},(_,k)=>z-rz+k*rz/4).every(zz=>Math.abs(x-route(zz))>rx+17))islands.push({x,z,rx,rz,h:5+hash(i,9)*12,id:"OBS-"+String(i+1).padStart(3,"0")})}
+function addIsland(x,z,rx,rz,h,id){if(Math.abs(x)>WX-25||z<Z0+30||z>Z1-35)return false;
+ let c=channels(z);if(!c.some(a=>Math.abs(x-a[0])<a[1]-rx*.45))return false;
+ // Preserve a physically clear corridor but deliberately allow nearby hazards in mid-channel.
+ if(pathDistance(x,z)<Math.max(rx,rz)+8)return false;
+ if(islands.some(a=>Math.hypot(x-a.x,z-a.z)<Math.max(a.rx,a.rz)*.48+Math.max(rx,rz)*.48))return false;
+ islands.push({x,z,rx,rz,h,id:"OBS-"+String(id).padStart(3,"0"),angle:hash(id,18)*Math.PI});return true}
+for(let i=0;i<140;i++){let z=75+hash(i,51)*2465,c=channels(z),k=c[Math.floor(hash(i,52)*c.length)],x=k[0]+(hash(i,53)*2-1)*k[1]*.91;
+ if(noise(x*.015,z*.009)<.30)continue;
+ let size=4+Math.pow(hash(i,55),1.8)*21,rx=size*(.65+hash(i,56)*.8),rz=size*(.66+hash(i,57)*.95);addIsland(x,z,rx,rz,3+hash(i,58)*12,i+1);
+ if(hash(i,61)>.80){let j=i+160;addIsland(x+(hash(j,62)-.5)*42,z+(hash(j,63)-.5)*47,4+hash(j,64)*8,5+hash(j,65)*10,2+hash(j,66)*7,j)}
+}
+// Arc length lookup maintains constant speed through both connections and all camera transitions.
+let pathLengths=[0];for(let i=0;i<basePath.length;i++){let a=basePath[i],b=basePath[(i+1)%basePath.length];pathLengths.push(pathLengths[i]+Math.hypot(b[0]-a[0],b[1]-a[1]))}
+const LOOP_LEN=pathLengths.at(-1),wrapPath=d=>((d%LOOP_LEN)+LOOP_LEN)%LOOP_LEN;
+function pathPoint(d){d=wrapPath(d);let lo=0,hi=basePath.length;while(hi-lo>1){let m=(lo+hi)>>1;if(pathLengths[m]<=d)lo=m;else hi=m}
+ let a=basePath[lo],b=basePath[(lo+1)%basePath.length],u=clamp((d-pathLengths[lo])/(pathLengths[lo+1]-pathLengths[lo]||1));return {x:mix(a[0],b[0],u),z:mix(a[1],b[1],u)}}
+function pathHeading(d){let a=pathPoint(d-8),b=pathPoint(d+8);return Math.atan2(b.x-a.x,b.z-a.z)}
+function upcomingHazards(state){let future=[];for(let i=0;i<=230;i+=6)future.push(pathPoint(state.s+i));let out=[];
+ for(const a of islands){if(Math.hypot(a.x-state.x,a.z-state.z)>260)continue;let clearance=1e9;for(let i=1;i<future.length;i++){let p=future[i-1],q=future[i],dx=q.x-p.x,dz=q.z-p.z,l=dx*dx+dz*dz;if(!l)continue;let u=clamp(((a.x-p.x)*dx+(a.z-p.z)*dz)/l);clearance=Math.min(clearance,Math.hypot(a.x-p.x-u*dx,a.z-p.z-u*dz)-Math.max(a.rx,a.rz))}
+ if(clearance<25&&state.known(a.x,a.z)>.25)out.push({...a,clearance,d:Math.hypot(a.x-state.x,a.z-state.z)})}return out.sort((a,b)=>a.d-b.d).slice(0,6)}
 function surface(x,z,c=channels(z)){
- let dist=1e4, nearest=c[0],sum=0,weights=0;for(const k of c){let d=Math.abs(x-k[0])-k[1];if(d<dist){dist=d;nearest=k}let w=Math.exp(-Math.abs(x-k[0])/(k[1]*.85+1));sum+=w*k[2];weights+=w}
+ let dist=1e4, vx=0,vz=0,weights=0;for(const k of c){let d=Math.abs(x-k[0])-k[1];dist=Math.min(dist,d);let w=Math.exp(-Math.abs(x-k[0])/(k[1]*.60+1)),n=Math.hypot(k[2],1),sign=k[3]||1;vx+=w*k[2]/n*sign;vz+=w/n*sign;weights+=w}
+ let cap=capField(x,z);if(cap&&cap.d<85){dist=Math.min(dist,cap.d);let w=Math.exp(-Math.max(0,cap.d+35)/38)*2.7;vx+=cap.vx*w;vz+=cap.vz*w;weights+=w}
  const shore=5*(noise(x*.028,z*.027)-.5)+2*(noise(x*.093,z*.084)-.5);dist+=shore;
  const coast=2520+72*Math.sin(x*.007)+23*Math.sin(x*.017);
  if(z>coast){dist=Math.min(dist,-(z-coast)*.8-3)}
@@ -33,10 +65,9 @@ function surface(x,z,c=channels(z)){
  h=Math.max(.03, Math.min(1,dist/8)*1.7+foothill*(12+105*ridge+55*mount+28*detail)+Math.max(0,dist-100)*(.14+.16*noise(x*.004,z*.004)));
  h*=1-.70*smooth((z-(coast-120))/120)}
  for(const a of islands){if(Math.abs(z-a.z)>a.rz*1.4||Math.abs(x-a.x)>a.rx*1.4)continue;
-   const q=Math.hypot((x-a.x)/a.rx,(z-a.z)/a.rz)+.12*(noise(x*.12,z*.13)-.5);
+   let dx=x-a.x,dz=z-a.z,ca=Math.cos(a.angle),sa=Math.sin(a.angle);const q=Math.hypot((dx*ca+dz*sa)/a.rx,(-dx*sa+dz*ca)/a.rz)+.24*(noise(x*.15,z*.17)-.5)+.07*Math.sin(x*.45+z*.35);
    if(q<1.12){let ht=(1-q)*a.h*1.8; if(ht>h){h=ht;obs=q<1.04?1:0}}}
- const flowX=weights>0?sum/weights:nearest[2],norm=Math.hypot(flowX,1);
- return [h,flowX/norm,1/norm,obs];
+ const norm=Math.hypot(vx,vz)||1;return [h,vx/norm,vz/norm,obs];
 }
 const vs=`#version 300 es
  precision highp float;precision highp int;
@@ -47,7 +78,7 @@ const vs=`#version 300 es
 const fs=`#version 300 es
  precision highp float;precision highp int;
  in vec3 P;in vec3 N;in vec3 I;in vec3 B;
- uniform int kind;uniform vec3 eye;uniform float t;uniform float digital;uniform float climate;uniform vec3 rings[3];uniform sampler2D survey;
+ uniform int kind;uniform vec3 eye;uniform float t;uniform float digital;uniform float climate;uniform vec3 rings[3];uniform vec4 hazards[6];uniform sampler2D survey;
  out vec4 color;
  float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
  float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1.)),f.x),f.y);}
@@ -75,22 +106,29 @@ const fs=`#version 300 es
    }
    vec2 p=P.xz;
    float k=texture(survey,vec2((p.x+610.)/1220.,(p.y+250.)/3100.)).r;
-   float known=smoothstep(.05,.8,k);
+   float known=smoothstep(.025,.90,k);float nodes=smoothstep(.035,.28,k),links=smoothstep(.17,.59,k),tiles=smoothstep(.42,.92,k),contours=smoothstep(.50,.94,k);
    float wave=0.;
    for(int i=0;i<3;i++){float r=rings[i].z;if(r>0.){float d=abs(length(p-rings[i].xy)-r);float a=(1.-smoothstep(250.,320.,r));wave=max(wave,a*(exp(-d*d*.95)*.70+exp(-d*d*.085)*.11));}}
    float m=digital*known;float grain=fb(p*.051);
    float regional=n(p*.0025+vec2(t*.001,-t*.0006));float storm=smoothstep(.55,.86,regional);
    if(I.x<-.01){
-      vec2 f=normalize(I.yz+vec2(.0001,.0001));vec2 drift=p-f*t*1.65;vec2 q=vec2(drift.x*.080,drift.y*.028);q.x+=fb(drift*.011)*2.4;
-      float w=fb(q);float w2=fb(q*2.15+vec2(3.,1.));
-      float ripple=pow(clamp(w*.68+w2*.42,0.,1.),3.);
-      float rid=1.-abs(n(q*vec2(1.8,.8)+vec2(4.,2.))*2.-1.);float stream=pow(clamp(rid,0.,1.),9.)*smoothstep(.22,.66,w2);
-      float crest=smoothstep(.62,.84,w2)*smoothstep(.38,.7,w);
-      base=mix(vec3(.021,.125,.195),vec3(.037,.32,.43),w*.65+ripple*.45);
-      base+=vec3(.035,.25,.29)*(crest*.57+stream*.27+ripple*.29);
-      float fine=fb(q*4.8+vec2(fb(drift*.09)*1.2,0.));base+=vec3(.025,.14,.19)*smoothstep(.55,.88,fine)*(.66+storm*.33);
-      base+=vec3(.02,.14,.18)*pow(max(dot(normalize(vec3(.1,1.,.12)),normalize(eye-P)),0.),11.);
-      base+=m*vec3(.025,.25,.31)*(stream*.66+crest*.25);
+      // Clear water: analytic capillary waves, view-dependent Fresnel reflection, depth and subtle foam.
+      vec2 f=normalize(I.yz+vec2(.0001,.0001)),side=vec2(-f.y,f.x),drift=p-f*t*1.1;
+      float a=dot(drift,vec2(.33,.11))+.9*sin(dot(p,vec2(.041,.065)));
+      float b=dot(drift,vec2(-.18,.41))+.55*sin(dot(p,vec2(.082,-.030)));
+      float c=dot(drift,vec2(.71,-.56))+fb(p*.032)*2.;
+      float nx=.032*cos(a)+.018*cos(b)+.011*cos(c),nz=.016*sin(a)+.029*cos(b)+.012*sin(c);
+      vec3 wn=normalize(vec3(nx,1.,nz)),V=normalize(eye-P),H=normalize(V+L);
+      float fres=pow(1.-clamp(dot(wn,V),0.,1.),3.2),spec=pow(max(dot(wn,H),0.),75.);
+      float deep=smoothstep(.0,7.8,-I.x),longwave=n(drift*.018)*.5+.5;
+      base=mix(vec3(.028,.24,.31),vec3(.008,.079,.145),deep);
+      base=mix(base,vec3(.065,.23,.32),fres*.60);
+      base+=vec3(.24,.44,.50)*spec*.43+vec3(.012,.045,.056)*longwave;
+      float streak=pow(max(0.,1.-abs(sin(dot(p,side)*.22+fb(p*.012)*2.9))),12.);
+      float foam=smoothstep(-3.,-.20,I.x)*smoothstep(.68,.94,fb(drift*.15));
+      base+=vec3(.38,.62,.63)*foam*.65;
+      // Flow information appears only in a scanned water surface; physical water stays uncluttered.
+      base+=digital*links*vec3(.028,.18,.23)*streak*.46;
    }else{
       float altitude=smoothstep(6.,115.,P.y);
       float facing=.26+.74*sun;
@@ -100,15 +138,20 @@ const fs=`#version 300 es
       base=rock*facing+vec3(.006,.021,.026);
       float shore=exp(-P.y*.28);
       base+=vec3(.035,.29,.34)*shore*.82;
-      base+=vec3(.12,.44,.49)*contour(P.y*(.89+.23*n(p*.011))+grain*1.1,4.5)*(.06+.10*sun);
-      vec3 g=mesh(p+vec2(P.y*.68,P.y*.53));
-      vec3 data=vec3(.027,.095,.122)+vec3(.03,.31,.40)*g.x*.52+vec3(.29,.74,.86)*g.y*.65+vec3(.020,.10,.14)*g.z;
-      data+=vec3(.065,.21,.23)*contour(P.y,3.6)*.38;
-      data*=.72+.42*sun;
-      // Obstacle geometry remains the same surface; only its classification material changes.
-      float hazard=smoothstep(.28,.7,I.z);
-      if(hazard>.01)data=mix(data,vec3(.16,.075,.025)+vec3(.92,.45,.10)*(g.x*.59+g.y*.67),hazard);
-      base=mix(base,data,m*.92);
+      base+=vec3(.08,.19,.22)*contour(P.y*(.89+.23*n(p*.011))+grain*1.1,5.5)*.025;
+      float density=mix(.55,1.55,smoothstep(.03,.65,1.-norm.y));
+      vec2 warp=p+vec2(P.y*.68,P.y*.53)+vec2(n(p*.031),n(p*.024+8.))*10.;
+      vec3 g=mesh(warp*density);
+      vec3 data=mix(vec3(.012,.035,.05),vec3(.021,.105,.143)+vec3(.035,.115,.145)*g.z,tiles);
+      data+=vec3(.04,.47,.57)*g.x*links*.85+vec3(.48,.95,1.)*g.y*nodes*.85;
+      float topo=contour(P.y+grain*.25,3.5);data+=vec3(.16,.61,.68)*topo*contours*.50;
+      data*=.84+.25*sun;
+      float hazard=0.,danger=0.;
+      for(int j=0;j<6;j++){if(hazards[j].z>0.){float mask=(1.-smoothstep(.80,1.14,length(p-hazards[j].xy)/hazards[j].z))*smoothstep(.25,.65,I.z);hazard=max(hazard,mask);danger=max(danger,mask*hazards[j].w);}}
+      if(hazard>.01){vec3 amber=vec3(.145,.062,.018)+vec3(.95,.54,.14)*(g.x*links*.70+g.y*nodes*.85);vec3 red=vec3(.20,.04,.04)+vec3(.9,.15,.09)*(g.x*links*.7+g.y*nodes*.7);data=mix(data,mix(amber,red,danger),hazard);}
+      // Staggered sensing phases are shared with the actual chart; no broad texture swap.
+      base=mix(base,data,digital*max(tiles*.94,links*.44));
+      base+=digital*nodes*(1.-links)*vec3(.34,.78,.89)*g.y*.55;
    }
    base+=vec3(.08,.55,.67)*wave*(.30+.70*digital);
    float fog=1.-exp(-distanceEye*(.00040+.00015*climate+.00024*storm));
@@ -166,37 +209,39 @@ function makeShip(gl){
  for(let side of [-1,1])quad([side*.81,.38,4.12],[side*1.04,.40,3.84],[side*1.04,.48,3.84],[side*.81,.46,4.12],trim);
  return meshBuffer(gl,new Float32Array(a));
 }
-function readState(){
- try{let o=JSON.parse(localStorage.getItem("rw-voyage-3d-v1")||"null");if(o&&Number.isFinite(o.z)&&o.z>70&&o.z<2480&&[-1,1].includes(o.dir))return o}catch(e){}return {z:150,dir:1};
-}
+function readState(){try{let o=JSON.parse(localStorage.getItem("rw-voyage-3d-v2")||"null");if(o&&Number.isFinite(o.s))return o}catch(e){}return {s:35}}
 function makeSimulation(){
- const stored=readState(),state={z:stored.z,dir:stored.dir,x:route(stored.z),heading:Math.atan2((route(stored.z+.5)-route(stored.z-.5))*stored.dir,stored.dir),time:0,phase:0,pulses:[],survey:new Uint8Array(MAPW*MAPH),lastScan:-SCAN_T,lastSave:0,turn:null,trail:[]};
- // Persist only the compact exploration chart, not investment information.
+ const stored=readState(),start=pathPoint(stored.s),state={s:wrapPath(stored.s),travel:0,z:start.z,x:start.x,heading:pathHeading(stored.s),time:0,phase:0,pulses:[],survey:new Uint8Array(MAPW*MAPH),pending:new Uint8Array(MAPW*MAPH),seen:new Float32Array(MAPW*MAPH),lastScan:-SCAN_T,lastSave:0,trail:[],hazards:[]};
  try{if(stored.cover){let b=atob(stored.cover);if(b.length===state.survey.length)for(let i=0;i<b.length;i++)state.survey[i]=b.charCodeAt(i)}}catch(e){}
- function mark(p,rad){let x0=Math.max(0,Math.floor((p.x-rad+WX)/(2*WX)*MAPW)),x1=Math.min(MAPW-1,Math.ceil((p.x+rad+WX)/(2*WX)*MAPW)),y0=Math.max(0,Math.floor((p.z-rad-Z0)/(Z1-Z0)*MAPH)),y1=Math.min(MAPH-1,Math.ceil((p.z+rad-Z0)/(Z1-Z0)*MAPH));
- for(let y=y0;y<=y1;y++){let zz=Z0+(y+.5)/MAPH*(Z1-Z0)-p.z,rr=rad*rad-zz*zz;if(rr<0)continue;let half=Math.sqrt(rr),l=Math.max(x0,Math.floor((p.x-half+WX)/(2*WX)*MAPW)),r=Math.min(x1,Math.ceil((p.x+half+WX)/(2*WX)*MAPW));for(let x=l;x<=r;x++)if(!state.survey[y*MAPW+x])state.survey[y*MAPW+x]=90}
- }
- state.known=(x,z)=>{let i=Math.floor((x+WX)/(2*WX)*MAPW),j=Math.floor((z-Z0)/(Z1-Z0)*MAPH);return i>=0&&i<MAPW&&j>=0&&j<MAPH?state.survey[j*MAPW+i]/255:0};
- state.save=()=>{try{let chunks=[];for(let i=0;i<state.survey.length;i+=8192)chunks.push(String.fromCharCode(...state.survey.subarray(i,i+8192)));localStorage.setItem("rw-voyage-3d-v1",JSON.stringify({z:state.z,dir:state.dir,cover:btoa(chunks.join(""))}))}catch(e){}};
- state.step=dt=>{state.time+=dt;state.phase=(state.phase+dt)%20;
- // Continuous forward travel, with a broad turn at either end of the navigable reach.
- let end=state.dir>0?2465:85,remaining=Math.abs(end-state.z);
- if(!state.turn && remaining<13){let heading=state.heading;state.turn={t:0,x:state.x,z:state.z,heading,dir:state.dir}}
- if(state.turn){let q=state.turn;q.t+=dt;let u=clamp(q.t/8),v=ease(u);state.heading=q.heading+Math.PI*v;state.x=q.x+Math.sin(Math.PI*u)*14*Math.cos(q.heading);state.z=q.z+Math.sin(Math.PI*u)*14*q.dir;
- if(u>=1){state.dir=-q.dir;state.turn=null;state.heading=Math.atan2((route(state.z+.5)-route(state.z-.5))*state.dir,state.dir)}}
- else{let slope=(route(state.z+.5)-route(state.z-.5)),speed=8.4/(Math.hypot(slope,1));state.z+=state.dir*dt*speed;state.x=route(state.z);let desired=Math.atan2(slope*state.dir,state.dir);let delta=Math.atan2(Math.sin(desired-state.heading),Math.cos(desired-state.heading));state.heading+=delta*Math.min(1,dt*3.1)}
- if(state.time-state.lastScan>=SCAN_T){state.lastScan+=SCAN_T;if(state.pulses.length>=3){let expired=state.pulses.shift();mark(expired,RADIUS)}state.pulses.push({x:state.x,z:state.z,t:state.time,rad:0})}
+ const index=(x,z)=>{let i=Math.floor((x+WX)/(2*WX)*MAPW),j=Math.floor((z-Z0)/(Z1-Z0)*MAPH);return i>=0&&i<MAPW&&j>=0&&j<MAPH?j*MAPW+i:-1};
+ function mark(p,rad,initial=false){const old=p.marked||0;let x0=Math.max(0,Math.floor((p.x-rad+WX)/(2*WX)*MAPW)),x1=Math.min(MAPW-1,Math.ceil((p.x+rad+WX)/(2*WX)*MAPW)),y0=Math.max(0,Math.floor((p.z-rad-Z0)/(Z1-Z0)*MAPH)),y1=Math.min(MAPH-1,Math.ceil((p.z+rad-Z0)/(Z1-Z0)*MAPH));
+ for(let y=y0;y<=y1;y++){let zz=Z0+(y+.5)/MAPH*(Z1-Z0)-p.z,rr=rad*rad-zz*zz;if(rr<0)continue;let half=Math.sqrt(rr),l=Math.max(x0,Math.floor((p.x-half+WX)/(2*WX)*MAPW)),r=Math.min(x1,Math.ceil((p.x+half+WX)/(2*WX)*MAPW));for(let x=l;x<=r;x++){let xx=-WX+(x+.5)/MAPW*(2*WX)-p.x,d=Math.hypot(xx,zz);if(d>rad+3||d<old-4)continue;let k=y*MAPW+x;state.seen[k]=state.travel;if(!state.survey[k]&&!state.pending[k])state.pending[k]=initial?1:2+Math.floor(hash(x,y)*10);}}
+ p.marked=rad}
+ state.known=(x,z)=>{let i=index(x,z);return i>=0?state.survey[i]/255:0};
+ // Retain only a rolling chart memory; after a full circuit the old terrain is unknown again.
+ state.save=()=>{try{let chunks=[];for(let i=0;i<state.survey.length;i+=8192)chunks.push(String.fromCharCode(...state.survey.subarray(i,i+8192)));localStorage.setItem("rw-voyage-3d-v2",JSON.stringify({s:state.s,cover:btoa(chunks.join(""))}))}catch(e){}};
+ state.step=dt=>{state.time+=dt;state.phase=(state.phase+dt)%20;state.travel+=8.4*dt;state.s=wrapPath(state.s+8.4*dt);let p=pathPoint(state.s);state.x=p.x;state.z=p.z;let desired=pathHeading(state.s),delta=Math.atan2(Math.sin(desired-state.heading),Math.cos(desired-state.heading));state.heading+=delta*Math.min(1,dt*4.2);
+ if(state.time-state.lastScan>=SCAN_T){state.lastScan+=SCAN_T;if(state.pulses.length>=3){let expired=state.pulses.shift();mark(expired,RADIUS)}state.pulses.push({x:state.x,z:state.z,t:state.time,rad:0,marked:0})}
  for(let p of state.pulses)p.rad=(state.time-p.t)*SPEED;
- if(!state.lastChart||state.time-state.lastChart>.14){state.lastChart=state.time;for(let i=0;i<state.survey.length;i++)if(state.survey[i]&&state.survey[i]<255)state.survey[i]=Math.min(255,state.survey[i]+38);for(let p of state.pulses)mark(p,Math.min(p.rad,RADIUS));state.pulses=state.pulses.filter(p=>p.rad<=RADIUS);state.chartDirty=true}
- if(!state.lastTrail||state.time-state.lastTrail>.28){state.lastTrail=state.time;state.trail.push({x:state.x,z:state.z});if(state.trail.length>840)state.trail.shift()}
+ if(!state.lastChart||state.time-state.lastChart>.12){state.lastChart=state.time;
+ for(let i=0;i<state.survey.length;i++){
+   if(state.pending[i]){if(--state.pending[i]===0)state.survey[i]=18}
+   else if(state.survey[i]){
+      let age=state.travel-state.seen[i];
+      if(age>1150){state.survey[i]=Math.max(0,state.survey[i]-12)}
+      else if(state.survey[i]<255)state.survey[i]=Math.min(255,state.survey[i]+24);
+   }
+ }
+ for(let p of state.pulses)mark(p,Math.min(p.rad,RADIUS));state.pulses=state.pulses.filter(p=>p.rad<=RADIUS);state.hazards=upcomingHazards(state);state.chartDirty=true}
+ if(!state.lastTrail||state.time-state.lastTrail>.28){state.lastTrail=state.time;state.trail.push({x:state.x,z:state.z});if(state.trail.length>400)state.trail.shift()}
  if(state.time-state.lastSave>30){state.lastSave=state.time;state.save()}
  };
- mark({x:state.x,z:state.z},13);state.chartDirty=true;return state;
+ mark({x:state.x,z:state.z,marked:0},13,true);state.chartDirty=true;return state;
 }
 const scenes=[
  // camera offset [right, up, forward], focus [right, up, forward], digital opacity
  {eye:[4,350,-450],target:[0,9,260],digital:.08,label:"TERRAIN EXPLORATION",ko:"광역 지형 탐색"},
- {eye:[13,9,-19],target:[0,1.2,1.5],digital:1,label:"VESSEL ACQUISITION",ko:"선체 디지털화"},
+ {eye:[15,11,-23],target:[0,1.7,2],digital:1,label:"VESSEL ACQUISITION",ko:"선체 디지털화"},
  {eye:[-70,62,-82],target:[0,0,39],digital:.96,label:"ENVIRONMENT MAPPING",ko:"환경 데이터화"},
  {eye:[0,345,-10],target:[0,0,48],digital:.80,label:"ROUTE PLANNING",ko:"항로 계획"}
 ];
@@ -208,8 +253,8 @@ function getCamera(state,aspect){
  let e=m(a.eye,b.eye),target=m(a.target,b.target);
  // A vertical portrait scene sees both the bow and the valley ahead. A slight motion also occurs during holds.
  e[0]+=Math.sin(state.time*.16)*mix(4,.65,mix(a.digital,b.digital,k));e[2]+=Math.sin(state.time*.21)*mix(4,.3,mix(a.digital,b.digital,k));
- let eye=W(e),look=W(target);let wide=(1-mix(a.digital,b.digital,k))*.85;eye[0]=mix(eye[0],state.x,wide*.85);eye[2]=mix(eye[2],state.z-state.dir*Math.abs(e[2]),wide*.65);let ahead=state.z+state.dir*260;look[0]=mix(look[0],main(ahead),wide);look[2]=mix(look[2],ahead,wide);let vp=mul(perspective(58*Math.PI/180,aspect,.38,3700),view(eye,look));
- return {eye,look,vp,digital:mix(a.digital,b.digital,k),ringRadius:mix(scene===1?13:18,(scene+1)%4===1?13:18,k),scene:part<.76?scene:(scene+1)%4,f,r}
+ let eye=W(e),look=W(target);let wide=(1-mix(a.digital,b.digital,k))*.72,back=pathPoint(state.s-360),ahead=pathPoint(state.s+240);eye[0]=mix(eye[0],back.x,wide);eye[2]=mix(eye[2],back.z,wide);look[0]=mix(look[0],ahead.x,wide);look[2]=mix(look[2],ahead.z,wide);let vp=mul(perspective(58*Math.PI/180,aspect,.38,3700),view(eye,look));
+ return {eye,look,vp,digital:mix(a.digital,b.digital,k),ringRadius:mix(scene===1?17:22,(scene+1)%4===1?17:22,k),ar:mix([0,1,.35,.05][scene],[0,1,.35,.05][(scene+1)%4],k),numbers:mix(scene===1?1:0,(scene+1)%4===1?1:0,k),scene:part<.76?scene:(scene+1)%4,f,r}
 }
 function drawMap(ctx,state,terrain,w,h){
  const S=132,scale=5.1,midX=S*.5,midY=S*.64,f=[Math.sin(state.heading),Math.cos(state.heading)],r=[-f[1],f[0]],to=(x,z)=>{let dx=x-state.x,dz=z-state.z;return [midX+(dx*r[0]+dz*r[1])/scale,midY-(dx*f[0]+dz*f[1])/scale]};
@@ -224,7 +269,7 @@ function drawMap(ctx,state,terrain,w,h){
  // Historical position and next usable route only in mapped water.
  let pts=state.trail;ctx.strokeStyle="#69d8e6";ctx.lineWidth=1.05;ctx.beginPath();let start=false;for(let i=0;i<pts.length;i++){let p=pts[i],a=to(p.x,p.z);if(!start){ctx.moveTo(...a);start=true}else ctx.lineTo(...a)}ctx.stroke();
  ctx.strokeStyle="#e5b36c";ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(midX,midY);
- for(let i=5;i<400;i+=5){let z=state.z+i*state.dir,x=route(z);if(!state.known(x,z))break;ctx.lineTo(...to(x,z))}ctx.stroke();ctx.setLineDash([]);
+ for(let i=5;i<400;i+=5){let p=pathPoint(state.s+i);if(state.known(p.x,p.z)<.25)break;ctx.lineTo(...to(p.x,p.z))}ctx.stroke();ctx.setLineDash([]);
  for(let p of state.pulses){let a=to(p.x,p.z);ctx.strokeStyle="rgba(110,220,234,"+(.8*(1-p.rad/RADIUS*.7))+")";ctx.lineWidth=.8;ctx.beginPath();ctx.arc(a[0],a[1],p.rad/scale,0,TAU);ctx.stroke()}
  ctx.beginPath();ctx.moveTo(midX,midY-6);ctx.lineTo(midX+3.8,midY+4);ctx.lineTo(midX,midY+2);ctx.lineTo(midX-3.8,midY+4);ctx.closePath();ctx.fillStyle="#fcf0d4";ctx.fill();
  ctx.fillStyle="#05151de6";ctx.fillRect(0,0,S,15);ctx.fillStyle="#a4c8d1";ctx.font="600 8px monospace";ctx.textBaseline="middle";ctx.fillText("NAV MAP",5,7.5);
@@ -241,25 +286,25 @@ function overlay(ctx,state,cam,w,h){
  if(cam.digital<.28){ctx.restore();return}
  let alpha=smooth((cam.digital-.28)/.32),project=p=>proj(cam.vp,p,w,h);
  function path(points,stroke,lineWidth,dash=[]){ctx.strokeStyle=stroke;ctx.lineWidth=lineWidth;ctx.setLineDash(dash);ctx.beginPath();let started=false;for(let p of points){let a=project(p);if(!a){started=false;continue}if(started)ctx.lineTo(a[0],a[1]);else{ctx.moveTo(a[0],a[1]);started=true}}ctx.stroke();ctx.setLineDash([])}
- ctx.globalAlpha=alpha;let radius=cam.ringRadius,center=[state.x,.8,state.z],circle=[];
+ ctx.globalAlpha=alpha*cam.ar;let radius=cam.ringRadius,center=[state.x,.8,state.z],circle=[];
  for(let j=0;j<=96;j++){let a=j/96*TAU;circle.push([center[0]+Math.sin(a)*radius,.7,center[2]+Math.cos(a)*radius])}
- path(circle,"#7bdce5a6",.8);
- for(let j=0;j<72;j++){let a=j/72*TAU,major=j%6===0,inner=radius-(major?1.6:.65);path([[center[0]+Math.sin(a)*inner,.7,center[2]+Math.cos(a)*inner],[center[0]+Math.sin(a)*radius,.7,center[2]+Math.cos(a)*radius]],major?"#d4f9fa":"#6dafb8",major?1.0:.65);
- if(major){let p=project([center[0]+Math.sin(a)*(radius+2.3),.7,center[2]+Math.cos(a)*(radius+2.3)]);if(p&&p[0]>14&&p[0]<w-14&&p[1]>35&&p[1]<h-12){ctx.font="600 "+Math.round(8*scale)+"px monospace";ctx.textAlign="center";ctx.fillStyle="#bce9ee";ctx.fillText(String(j*5).padStart(3,"0"),p[0],p[1]-4)}}}
- path([[state.x+cam.f[0]*5,1.0,state.z+cam.f[1]*5],[state.x+cam.f[0]*(radius+4),.8,state.z+cam.f[1]*(radius+4)]],"#92f5ff",1.2);
- let nav=[];for(let i=6;i<285;i+=5){let z=state.z+i*state.dir,x=route(z);if(!state.known(x,z))break;nav.push([x,.35,z])}path(nav,"#f4b970d9",1.3,[5,5]);
+ if(cam.ar>.03)path(circle,"#7bdce5a6",.8);
+ if(cam.ar>.14)for(let j=0;j<72;j++){let a=j/72*TAU,major=j%6===0,inner=radius-(major?1.6:.65);path([[center[0]+Math.sin(a)*inner,.7,center[2]+Math.cos(a)*inner],[center[0]+Math.sin(a)*radius,.7,center[2]+Math.cos(a)*radius]],major?"#d4f9fa":"#6dafb8",major?1.0:.65);
+ if(major&&cam.numbers>.55){let p=project([center[0]+Math.sin(a)*(radius+2.3),.7,center[2]+Math.cos(a)*(radius+2.3)]),c=project(center);if(p&&c&&Math.hypot(p[0]-c[0],p[1]-c[1])>33&&p[0]>14&&p[0]<w-14&&p[1]>35&&p[1]<h-12){ctx.font="500 "+Math.round(7*scale*cam.numbers)+"px monospace";ctx.textAlign="center";ctx.fillStyle="#a2d0d8";ctx.fillText(String(j*5).padStart(3,"0"),p[0],p[1]-4)}}}
+ ctx.globalAlpha=alpha;path([[state.x+cam.f[0]*7,1.0,state.z+cam.f[1]*5],[state.x+cam.f[0]*(radius+4),.8,state.z+cam.f[1]*(radius+4)]],"#92f5ff",1.2);
+ let nav=[];for(let i=8;i<285;i+=5){let p=pathPoint(state.s+i);if(state.known(p.x,p.z)<.25)break;nav.push([p.x,.35,p.z])}path(nav,"#f4b970d9",1.3,[5,5]);
  // The labels are anchored to real obstacle geometry, never invented hazard coordinates.
- let candidates=islands.map(o=>({...o,d:Math.hypot(o.x-state.x,o.z-state.z)})).filter(o=>o.d<Math.min(RADIUS,190)&&state.known(o.x,o.z)>.4).sort((a,b)=>a.d-b.d).slice(0,7),used=[];
+ let candidates=state.hazards.filter(o=>o.d<190),used=[];
  for(let a of candidates){if(used.length>=3)break;let p=project([a.x,a.h*.65,a.z]);if(!p||p[0]<16||p[0]>w-16||p[1]<36||p[1]>h-60)continue;
  if(used.some(b=>Math.abs(b[1]-p[1])<28))continue;let right=p[0]<w*.56,boxw=102*scale,tx=clamp(p[0]+(right?18:-boxw-18),5,w-boxw-5),ty=clamp(p[1]-22,30,h-35);if(tx<135&&ty<140)continue;
- ctx.strokeStyle="#e6ad6b";ctx.lineWidth=.75;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(right?tx:tx+boxw,ty+5);ctx.stroke();ctx.fillStyle="#e9b576";ctx.beginPath();ctx.arc(p[0],p[1],1.9,0,TAU);ctx.fill();
+ ctx.strokeStyle=a.clearance<3?"#e46d6d":"#e6ad6b";ctx.lineWidth=.75;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(right?tx:tx+boxw,ty+5);ctx.stroke();ctx.fillStyle="#e9b576";ctx.beginPath();ctx.arc(p[0],p[1],1.9,0,TAU);ctx.fill();
  ctx.fillStyle="#071924e5";ctx.fillRect(tx,ty,boxw,25*scale);ctx.strokeStyle="#b384538a";ctx.strokeRect(tx,ty,boxw,25*scale);ctx.font="600 "+Math.round(8*scale)+"px monospace";ctx.textAlign="left";ctx.fillStyle="#efbb7a";ctx.fillText(a.id,tx+5,ty+3);ctx.fillStyle="#c2d6dc";ctx.fillText(ko?"암초":"ROCK",tx+5,ty+13*scale);ctx.textAlign="right";ctx.fillText(Math.round(a.d)+" m",tx+boxw-4,ty+13*scale);used.push(p)}
  ctx.restore();
 }
 function makeFlow(gl,state,terrain){
  const tracks=[],MAX=420;
  // Deterministic, irregular water streaks. World-space flow persists while the camera alone moves.
- function seed(p,i){let z=state.z+(hash(i,Math.floor(state.time/9)+12)-.42)*660,c=channels(z),b=c[Math.floor(hash(i,29)*c.length)%c.length],x=b[0]+(hash(i,39+Math.floor(state.time/7))-.5)*b[1]*1.8;p.x=x;p.z=z;p.life=2+hash(i,22)*13;p.age=0;p.len=.8+hash(i,83)*4;p.bright=.10+hash(i,31)*.3}
+ function seed(p,i){let z=state.z+(hash(i,Math.floor(state.time/9)+12)-.42)*660,c=channels(z),b=c[Math.floor(hash(i,29)*c.length)%c.length],x=b[0]+(hash(i,39+Math.floor(state.time/7))-.5)*b[1]*1.8;if(Math.hypot(x-state.x,z-state.z)>440||terrain.height(x,z)>0){let q=pathPoint(state.s+(hash(i,73)-.5)*570);x=q.x+(hash(i,79)-.5)*50;z=q.z+(hash(i,81)-.5)*30}p.x=x;p.z=z;p.life=2+hash(i,22)*13;p.age=0;p.len=.8+hash(i,83)*4;p.bright=.10+hash(i,31)*.3}
  for(let i=0;i<MAX;i++){let p={};seed(p,i);tracks.push(p)}
  const va=gl.createVertexArray(),b=gl.createBuffer();gl.bindVertexArray(va);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,28,0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,4,gl.FLOAT,false,28,12);gl.bindVertexArray(null);
  let buf=new Float32Array((MAX*2+900)*7);
@@ -274,7 +319,7 @@ function makeFlow(gl,state,terrain){
  if(terrain.height(p.x,p.z)>0)continue;let a=p.bright*smooth(p.age/.6)*smooth((p.life-p.age)/1);seg(p.x-vx*p.len*.22,p.z-vz*p.len*.22,p.x,p.z,a*(.48+digital*.42))}
  // Wake is laid down in world coordinates by the vessel; it does not rotate with the camera.
  let tr=state.trail;for(let i=Math.max(1,tr.length-95);i<tr.length;i++){
-   let p=tr[i],q=tr[i-1],dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz)||1,rr=[-dz/d,dx/d],age=(tr.length-i)*.28,spread=1.4+age*.23,opacity=.25*Math.exp(-age*.18);
+   let p=tr[i],q=tr[i-1],dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz)||1,rr=[-dz/d,dx/d],age=(tr.length-i)*.28,spread=2.1+age*.23,opacity=.25*Math.exp(-age*.18);
    for(let side of [-1,1]){let off=side*spread,ox=p.x+rr[0]*off,oz=p.z+rr[1]*off;if(terrain.height(ox,oz)<0)seg(ox-dx*.95,oz-dz*.95,ox,oz,opacity,.58,.79,.82)}
  }
  gl.useProgram(program);gl.uniformMatrix4fv(gl.getUniformLocation(program,"vp"),false,vp);gl.bindVertexArray(va);gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,buf.subarray(0,o),gl.DYNAMIC_DRAW);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.drawArrays(gl.LINES,0,o/7);gl.depthMask(true);gl.disable(gl.BLEND)
@@ -303,7 +348,7 @@ function mount(intro,hero){
    const pr=program(gl,vs,fs),lp=program(gl,lineVS,lineFS);
    let terrain=await makeTerrain(gl,()=>disposed),ship=makeShip(gl),state=makeSimulation(),flow=makeFlow(gl,state,terrain);
    let texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,MAPW,MAPH,0,gl.RED,gl.UNSIGNED_BYTE,state.survey);
-   let uniform={};for(let k of ["vp","model","kind","eye","t","digital","climate","rings[0]","survey"])uniform[k]=gl.getUniformLocation(pr,k);
+   let uniform={};for(let k of ["vp","model","kind","eye","t","digital","climate","rings[0]","hazards[0]","survey"])uniform[k]=gl.getUniformLocation(pr,k);
    engine={gl,pr,lp,terrain,ship,state,flow,texture,uniform};gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.disable(gl.CULL_FACE);gl.clearColor(0,0,0,0);ready=true;initializing=false;dimsDirty=true;sync();
   }catch(e){initializing=false;fallback(e.message)}
  }
@@ -313,11 +358,11 @@ function mount(intro,hero){
   const roll=Math.sin(state.time*1.4)*.025+Math.sin(state.time*2.12)*.015,pitch=Math.sin(state.time*1.83)*.012,bob=.055*Math.sin(state.time*2.1);
   // Ship geometry and world transform are shared by physical and digital materials.
   const ca=Math.cos(roll),sa=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch);
-  m[0]=r[0]*ca;m[1]=sa;m[2]=r[1]*ca;m[4]=-r[0]*sa*cp+f[0]*sp;m[5]=ca*cp;m[6]=-r[1]*sa*cp+f[1]*sp;m[8]=f[0]*cp+r[0]*sa*sp;m[9]=-ca*sp;m[10]=f[1]*cp+r[1]*sa*sp;m[12]=state.x;m[13]=.32+bob;m[14]=state.z;
+  m[0]=r[0]*ca;m[1]=sa;m[2]=r[1]*ca;m[4]=-r[0]*sa*cp+f[0]*sp;m[5]=ca*cp;m[6]=-r[1]*sa*cp+f[1]*sp;m[8]=f[0]*cp+r[0]*sa*sp;m[9]=-ca*sp;m[10]=f[1]*cp+r[1]*sa*sp;for(let i of [0,1,2,4,5,6,8,9,10])m[i]*=1.5;m[12]=state.x;m[13]=.44+bob;m[14]=state.z;
   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(pr);gl.uniformMatrix4fv(U.vp,false,cam.vp);gl.uniform3fv(U.eye,cam.eye);gl.uniform1f(U.t,state.time);gl.uniform1f(U.digital,cam.digital);
   // Regional cloud/haze field varies in world space and time, never by cut.
   gl.uniform1f(U.climate,noise(state.x*.007+state.time*.003,state.z*.004)*.8);
-  let rings=new Float32Array(9);for(let i=0;i<Math.min(3,state.pulses.length);i++){let p=state.pulses[i];rings.set([p.x,p.z,p.rad],i*3)}gl.uniform3fv(U["rings[0]"],rings);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texture);gl.uniform1i(U.survey,0);
+  let rings=new Float32Array(9);for(let i=0;i<Math.min(3,state.pulses.length);i++){let p=state.pulses[i];rings.set([p.x,p.z,p.rad],i*3)}gl.uniform3fv(U["rings[0]"],rings);let hz=new Float32Array(24);for(let i=0;i<state.hazards.length;i++){let a=state.hazards[i];hz.set([a.x,a.z,Math.max(a.rx,a.rz)*1.16,a.clearance<3?1:0],i*4)}gl.uniform4fv(U["hazards[0]"],hz);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,texture);gl.uniform1i(U.survey,0);
   if(state.chartDirty){gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,MAPW,MAPH,gl.RED,gl.UNSIGNED_BYTE,state.survey);state.chartDirty=false}
   gl.uniformMatrix4fv(U.model,false,identity());gl.uniform1i(U.kind,0);gl.bindVertexArray(terrain.va);gl.drawElements(gl.TRIANGLES,terrain.n,gl.UNSIGNED_INT,0);
   gl.uniformMatrix4fv(U.model,false,m);gl.uniform1i(U.kind,1);gl.bindVertexArray(ship.va);gl.drawArrays(gl.TRIANGLES,0,ship.n);
@@ -347,3 +392,4 @@ function mount(intro,hero){
 }
 initRiverWatchIntro=function(){originalInit();const intro=document.getElementById("intro"),hero=intro?.querySelector(".rw-intro-hero");if(!hero||hero.querySelector(".rw-voyage-world"))return;mount(intro,hero)};
 })();
+
