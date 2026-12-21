@@ -5478,58 +5478,103 @@ function rwInitLocalization() {
 }
 
 const rwHudStates = {
-    TAILWIND:{color:"#52e3be",dir:1,speed:.85,amp:5,rough:.08,radarCount:3,radarRpm:7,radarDrift:.70},
-    CALM:{color:"#69c9ec",dir:1,speed:.19,amp:2,rough:.025,radarCount:2,radarRpm:4,radarDrift:.34},
-    HEADWIND:{color:"#f8c477",dir:-1,speed:.85,amp:10,rough:.21,radarCount:5,radarRpm:10,radarDrift:1},
-    ROUGH:{color:"#ffad72",dir:-1,speed:1.35,amp:19,rough:.48,radarCount:7,radarRpm:16,radarDrift:1.55},
-    STORM:{color:"#ff7786",dir:-1,speed:2.1,amp:32,rough:.84,radarCount:10,radarRpm:24,radarDrift:2.25}
+    TAILWIND:{color:"#52e3be",dir:1,speed:.85,amp:5,rough:.08,eddyCount:2,eddyStrength:3.3,eddyScale:.27,eddySpin:.65,radarCount:3,radarRpm:7,radarDrift:.70},
+    CALM:{color:"#69c9ec",dir:1,speed:.19,amp:2,rough:.025,eddyCount:1,eddyStrength:1.65,eddyScale:.18,eddySpin:.30,radarCount:2,radarRpm:4,radarDrift:.34},
+    HEADWIND:{color:"#f8c477",dir:-1,speed:.85,amp:10,rough:.21,eddyCount:2,eddyStrength:6.2,eddyScale:.40,eddySpin:1.0,radarCount:5,radarRpm:10,radarDrift:1},
+    ROUGH:{color:"#ffad72",dir:-1,speed:1.35,amp:19,rough:.48,eddyCount:3,eddyStrength:9.12,eddyScale:.55,eddySpin:1.5,radarCount:7,radarRpm:16,radarDrift:1.55},
+    STORM:{color:"#ff7786",dir:-1,speed:2.1,amp:32,rough:.84,eddyCount:4,eddyStrength:26.88,eddyScale:.78,eddySpin:2.2,radarCount:10,radarRpm:24,radarDrift:2.25}
 };
 // Trend is an independent visual channel; weather continues to own roughness and radar.
 const rwHudTrends = {
-    STRONG_UP:{color:"#b2eb56",angle:-28,speed:65,count:18,symbol:"⇈",label:"STRONG UP"},
-    UP:{color:"#60dfbd",angle:-14,speed:41,count:12,symbol:"↑",label:"UP"},
-    STABLE:{color:"#b8cc69",angle:0,speed:17,count:8,symbol:"→",label:"STABLE"},
-    DOWN:{color:"#f8c479",angle:14,speed:41,count:12,symbol:"↓",label:"DOWN"},
-    STRONG_DOWN:{color:"#ff9770",angle:28,speed:65,count:18,symbol:"⇊",label:"STRONG DOWN"}
+    STRONG_UP:{color:"#b2eb56",angle:-40,speed:65,count:18,spread:9,symbol:"⇈",label:"STRONG UP"},
+    UP:{color:"#60dfbd",angle:-20,speed:41,count:12,spread:7,symbol:"↑",label:"UP"},
+    STABLE:{color:"#b8cc69",angle:0,speed:17,count:8,spread:5,symbol:"→",label:"STABLE"},
+    DOWN:{color:"#f8c479",angle:160,speed:41,count:12,spread:7,symbol:"↓",label:"DOWN"},
+    STRONG_DOWN:{color:"#ff9770",angle:140,speed:65,count:18,spread:9,symbol:"⇊",label:"STRONG DOWN"}
 };
-function rwHudTrendFlow(w,h,trend,travel){
-    const q=h/280,from=w*.43,to=w+22*q,range=to-from,a=trend.angle*Math.PI/180;
-    const slope=Math.tan(a),rise=slope*range;
-    return Array.from({length:trend.count},(_,i)=>{
-        const speed=.82+(i*17%13)/32;
-        const x=from+((i*49.37*q+travel*q*speed)%range+range)%range;
-        const lane=-Math.max(0,rise)+(i*.61803398875%1)*(h+Math.abs(rise));
-        const y=lane+slope*(x-from)+Math.sin(i*1.7)*3*q;
-        const visibility=Math.max(0,Math.min(1,(x-from)/(45*q),(to-x)/(33*q)));
-        return {x,y,a,alpha:visibility*(i%3===0?.8:.47)};
-    });
+function rwCreateHudTrendFlow(random=Math.random) {
+    let particles=[],lastTravel=null,lastTrend=null,lastW=0,lastH=0;
+    const between=(lo,hi)=>lo+(hi-lo)*random();
+    function spawn(tr,range,h,q,initial) {
+        return {progress:initial?random()*range:-between(3,44)*q,
+            yCenter:between(-.08,1.08)*h,a:(tr.angle+between(-tr.spread,tr.spread))*Math.PI/180,
+            speed:between(.68,1.32),length:between(11,24)*q,tip:between(3.6,5.8)*q,
+            opacity:between(.36,.77),phase:between(0,Math.PI*2),curve:between(-5,5)*q};
+    }
+    return function(w,h,trend,travel){
+        const q=h/280,from=w*.43-18*q,to=w+22*q,range=to-from;
+        if(lastTrend!==trend||lastW!==w||lastH!==h||lastTravel===null) {
+            particles=Array.from({length:trend.count},()=>spawn(trend,range,h,q,true));
+            lastTrend=trend;lastW=w;lastH=h;lastTravel=travel;
+        }
+        const delta=Math.max(0,travel-lastTravel)*q;
+        lastTravel=travel;
+        return particles.map((p,i)=>{
+            p.progress+=delta*p.speed;
+            if(p.progress>range) {
+                const extra=p.progress-range;
+                p=particles[i]=spawn(trend,range,h,q,false);
+                p.progress+=Math.min(extra,range*.1);
+            }
+            const x=Math.cos(p.a)>0?from+p.progress:to-p.progress;
+            const u=p.progress/range,phase=p.phase+u*Math.PI*2;
+            const y=p.yCenter+Math.tan(p.a)*(x-(from+to)*.5)+p.curve*Math.sin(phase);
+            const direction=Math.cos(p.a)>0?1:-1;
+            const slope=Math.tan(p.a)+p.curve*Math.cos(phase)*Math.PI*2/range*direction;
+            const a=Math.atan(slope)+(direction<0?Math.PI:0);
+            const visibility=Math.max(0,Math.min(1,p.progress/(30*q),(range-p.progress)/(30*q)));
+            return {x,y,a,alpha:visibility*p.opacity,length:p.length,tip:p.tip};
+        });
+    };
 }
 // Decorative relative traffic only; no AIS, actual vessels or market-data meaning.
-function rwCreateHudRadarTraffic() {
-    const tau=Math.PI*2, edge=.94;
-    let tracks=[], nextId=0, lastTime=null;
-    function spawn(drift, initial=false) {
-        const heading=Math.random()*tau, vx=Math.cos(heading), vy=Math.sin(heading);
-        // Straight chords: some cross the inner ring, others pass farther away.
-        const offset=(Math.random()<.55?.33+Math.random()*.15:.55+Math.random()*.27)*(Math.random()<.5?-1:1);
+// Physical positions advance along straight chords; displayed echoes are sample-and-hold.
+function rwCreateHudRadarTraffic(random=Math.random) {
+    const tau=Math.PI*2,edge=.94;
+    const mod=a=>((a%tau)+tau)%tau;
+    const signed=a=>mod(a+Math.PI)-Math.PI;
+    let tracks=[],nextId=0,lastTime=null,lastScan=null,sweep=0;
+    const position=p=>({x:p.vx*p.distance-p.vy*p.offset,y:p.vy*p.distance+p.vx*p.offset});
+    function spawn(drift,initial=false) {
+        const heading=random()*tau,vx=Math.cos(heading),vy=Math.sin(heading);
+        const offset=(random()<.55?.33+random()*.15:.55+random()*.27)*(random()<.5?-1:1);
         const half=Math.sqrt(edge*edge-offset*offset);
-        return {id:++nextId, vx, vy, offset, half,
-            distance:initial?(Math.random()*2-1)*half:-half,
-            speed:(.09+.035*drift)*(.8+Math.random()*.4)};
+        return {id:++nextId,vx,vy,offset,half,distance:initial?(random()*2-1)*half:-half,
+            speed:(.09+.035*drift)*(.8+random()*.4),echo:null};
     }
-    return function(count, time, scan, drift) {
-        const dt=lastTime===null?0:Math.max(0,time-lastTime);
-        const initial=lastTime===null;
-        lastTime=time;
-        tracks=tracks.filter(p=>{p.distance+=p.speed*dt;return p.distance<p.half;});
+    return function(count,time,scan,drift) {
+        const initial=lastTime===null,dt=initial?0:Math.max(0,time-lastTime);
+        const advance=initial||dt===0?0:mod(scan-lastScan);
+        const oldSweep=sweep;sweep+=advance;lastTime=time;lastScan=scan;
+        const previousScan=scan-advance;
+        tracks=tracks.filter(p=>{
+            const before=position(p);
+            p.distance+=p.speed*dt;
+            if(p.distance>=p.half)return false;
+            if(dt>0){
+                const after=position(p),a0=Math.atan2(before.y,before.x),a1=Math.atan2(after.y,after.x);
+                const phase=mod(previousScan-a0),relative=advance-signed(a1-a0);
+                // Compare relative angular motion so targets moving across the beam are detected too.
+                const boundary=relative>0?tau:0;
+                if((relative>0&&phase+relative>=tau)||(relative<0&&phase+relative<=0)){
+                    const fraction=(boundary-phase)/relative;
+                    const x=before.x+(after.x-before.x)*fraction,y=before.y+(after.y-before.y)*fraction;
+                    p.echo={x,y,at:oldSweep+advance*fraction};
+                }
+            }
+            return true;
+        });
         if(tracks.length>count)tracks.length=count;
-        while(tracks.length<count)tracks.push(spawn(drift,initial));
-        return tracks.map(p=>{
-            const x=p.vx*p.distance-p.vy*p.offset,y=p.vy*p.distance+p.vx*p.offset;
-            const angle=Math.atan2(y,x),radius=Math.hypot(x,y);
-            const age=((scan-angle)%tau+tau)%tau;
+        while(tracks.length<count) {
+            const p=spawn(drift,initial);
+            // On initial launch, populate the preceding sweep; new entrants await detection.
+            if(initial){const pos=position(p);p.echo={...pos,at:sweep-mod(scan-Math.atan2(pos.y,pos.x))};}
+            tracks.push(p);
+        }
+        return tracks.filter(p=>p.echo).map(p=>{
+            const {x,y,at}=p.echo,radius=Math.hypot(x,y),age=sweep-at;
             const fade=Math.max(0,Math.min(1,(edge-radius)/.08));
-            return {...p,x,y,angle,radius,fade,glow:Math.exp(-age*1.85)};
+            return {id:p.id,x,y,angle:Math.atan2(y,x),radius,fade,glow:Math.exp(-age*1.85)};
         });
     };
 }
@@ -5605,7 +5650,7 @@ function initRiverWatchHud() {
     const canvas=header.querySelector("canvas"), c=canvas.getContext("2d");
     if(!c)return;
     let raf=0,last=null,t=0,state="CALM",trend="STABLE",trendTravel=0,width=1,height=1,radarAngle=-Math.PI/2;
-    const radarTraffic=rwCreateHudRadarTraffic();
+    const radarTraffic=rwCreateHudRadarTraffic(),trendFlow=rwCreateHudTrendFlow();
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     function size() {
         const rect=header.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
@@ -5647,12 +5692,24 @@ function initRiverWatchHud() {
                 c.lineWidth=layer===1&&k%5===0?1:.65;c.stroke();
             }
         }
-        const eddyX=w*.66+Math.sin(t*.36)*R*.32;
-        const eddyY=h*.72+Math.sin(t*.54+.8)*R*.27;
+        // One coherent eddy model across all five states; secondary vortices grow
+        // in number and strength without replacing the original rough/storm swell.
+        const eddies=Array.from({length:s.eddyCount},(_,k)=>{
+            const spots=[[.66,.72],[.52,.80],[.93,.84],[.89,.27]];
+            const [cx,cy]=spots[k],spin=(k%2?-1:1)*s.eddySpin*(1+k*.13);
+            return {x:w*cx+Math.sin(t*.36+k*1.7)*R*(k===0?.32:.12),
+                y:h*cy+Math.sin(t*.54+.8+k*1.3)*R*(k===0?.27:.10),
+                scale:s.eddyScale*(k===0?1:.70),strength:s.eddyStrength*(k===0?1:.38),spin,phase:k*2.1};
+        });
         const flow=(x,b)=>{
             const xx=x/q,bb=b/q,a=s.amp*swell;
-            const eddyEnvelope=Math.exp(-Math.pow((x-eddyX)/R,2)-Math.pow((b-eddyY)/(R*.72),2));
-            const eddy=s.rough*s.amp*eddyEnvelope*Math.sin((x-eddyX)/q*.12-t*1.9+(b-eddyY)/q*.065);
+            let eddy=0;
+            for(const e of eddies){
+                const dx=(x-e.x)/R,dy=(b-e.y)/(R*.72);
+                const spread=.46+e.scale*.9;
+                const envelope=Math.exp(-(dx*dx+dy*dy)/(spread*spread));
+                eddy+=e.strength*envelope*Math.sin((x-e.x)/q*.12-t*e.spin+(b-e.y)/q*.065+e.phase);
+            }
             return b+q*(a*Math.sin(xx*.015-t*.83*s.dir*s.speed+bb*.032)
                 +a*.38*Math.sin(xx*.036-bb*.025-t*1.17*s.dir)
                 +a*s.rough*.28*Math.sin(xx*.073-t*2.1*s.dir+bb*.1)
@@ -5680,26 +5737,27 @@ function initRiverWatchHud() {
             else line(x-Math.cos(a)*(3+s.speed*4*laneSpeed)*q,y-Math.sin(a)*(3+s.speed*4*laneSpeed)*q,x,y,co+"99",.75);
         }
         c.globalAlpha=1;
-        // Localized turbulent eddy traces, strongest in rough water and storms.
-        if(s.rough>.15){
+        // Rotating, partial spiral traces: subdued in calm water, larger in turbulence.
+        for(const e of eddies){
             for(let k=0;k<3;k++){
-                const radius=R*(.23+k*.13)*s.rough,phase=-t*(.9+s.speed*.43)+k*1.1;
-                c.beginPath();c.ellipse(eddyX,eddyY,radius*1.7,radius*.75,-.25,phase,phase+Math.PI*.72);
-                c.strokeStyle=co+"65";c.lineWidth=.7+k*.12;c.stroke();
+                const radius=R*e.scale*(.32+k*.22),phase=-t*e.spin+k*.85+e.phase;
+                c.beginPath();
+                for(let j=0;j<=16;j++){
+                    const u=j/16,a=phase+u*Math.PI*.78,r=radius*(.72+u*.42);
+                    const x=e.x+Math.cos(a)*r*1.55,y=e.y+Math.sin(a)*r*.78;
+                    j?c.lineTo(x,y):c.moveTo(x,y);
+                }
+                c.globalAlpha=.30+s.rough*.34;
+                c.strokeStyle=co;c.lineWidth=.65+k*.11;c.stroke();
             }
         }
-        // A separate, rising/flat/falling current communicates the latest trend.
-        // It is drawn behind the radar and left-side text, not over them.
-        const tr=rwHudTrends[trend],angle=tr.angle*Math.PI/180,from=w*.43;
+        c.globalAlpha=1;
+        // Independent directional trend. Random properties persist for each particle's lifetime.
+        const tr=rwHudTrends[trend],from=w*.43;
         c.save();c.beginPath();c.rect(from,0,w-from,h);c.clip();
-        c.globalAlpha=.16;
-        for(let k=0;k<5;k++){
-            const y=h*(.10+k*.21);
-            line(from,y,w,y+Math.tan(angle)*(w-from),tr.color,.65);
-        }
-        for(const point of rwHudTrendFlow(w,h,tr,trendTravel)){
+        for(const point of trendFlow(w,h,tr,trendTravel)){
             if(point.y<-12*q||point.y>h+12*q)continue;
-            const {x,y,a,alpha}=point,L=17*q,tip=5*q;
+            const {x,y,a,alpha,length:L,tip}=point;
             c.globalAlpha=alpha;
             line(x-Math.cos(a)*L,y-Math.sin(a)*L,x,y,tr.color,Math.max(.8,1.45*q));
             line(x,y,x-Math.cos(a-.57)*tip,y-Math.sin(a-.57)*tip,tr.color,Math.max(.8,1.45*q));
