@@ -90,10 +90,10 @@ initRiverWatchIntro = function(){
 @media(prefers-reduced-motion:reduce){#intro.rw-voyage-intro .rw-intro-meter::after{transition:none!important}}
 `;
     css.textContent+=`
-#intro.rw-voyage-intro{--rw-auth-footer:0px;height:100vh!important;height:calc(100dvh - var(--rw-auth-footer))!important;min-height:0!important;max-height:100dvh!important;padding:max(4px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) 4px max(4px,env(safe-area-inset-left))!important;overflow:hidden!important;background:#03131e!important}
-body:not([data-rw-locked]) #intro.rw-voyage-intro{--rw-auth-footer:calc(46px + env(safe-area-inset-bottom))}
+#intro.rw-voyage-intro{--rw-auth-footer:0px;height:100vh!important;height:calc(100dvh - var(--rw-auth-footer))!important;min-height:0!important;max-height:100dvh!important;padding:max(4px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left))!important;overflow:hidden!important;background:#03131e!important}
+body:not([data-rw-locked]) #intro.rw-voyage-intro{--rw-auth-footer:0px}
 body:has(#intro.rw-voyage-intro:not(.hidden)):not([data-rw-auth-stage="login"]){overflow:hidden}
-body:has(#intro.rw-voyage-intro:not(.hidden)) #rwAuthBar{height:calc(46px + env(safe-area-inset-bottom));box-sizing:border-box;margin:0 auto;padding:0 12px env(safe-area-inset-bottom)}
+body:has(#intro.rw-voyage-intro:not(.hidden)) #rwAuthBar{display:none!important}
 #intro.rw-voyage-intro .rw-intro-shell{height:100%;max-height:900px;width:min(100%,580px);overflow:hidden;flex:1 1 auto;min-height:0;background:#041622;border-radius:8px}
 #intro.rw-voyage-intro .rw-voyage-header{padding:5px 10px;border-bottom:1px solid #387987;background:#061b26;min-height:42px;box-sizing:border-box}
 #intro.rw-voyage-intro .rw-voyage-brand img{width:28px;height:28px}
@@ -101,7 +101,7 @@ body:has(#intro.rw-voyage-intro:not(.hidden)) #rwAuthBar{height:calc(46px + env(
 #intro.rw-voyage-intro .rw-voyage-brand p{font-size:9px;margin-top:2px}
 #intro.rw-voyage-intro .rw-version-link{min-height:17px;padding:1px 4px;font-size:9px}
 #intro.rw-voyage-intro .rw-intro-hero{flex:1 1 0;min-height:0!important;container-type:size;position:relative;background:radial-gradient(ellipse at 60% 50%,#0b3245,#03131e);border-bottom:1px solid #387987}
-#intro.rw-voyage-intro .rw-static-art{position:absolute;inset:auto;top:50%;left:50%;transform:translate(-50%,-50%);width:min(100%,calc(100cqh * .63018));height:auto;aspect-ratio:852 / 1352;background-image:url("./assets/intro-map-a-preview.webp");background-size:100% 136.538%;background-position:50% 19.231%;background-repeat:no-repeat}
+#intro.rw-voyage-intro .rw-static-art{position:absolute;inset:auto;top:0;left:0;transform:none;width:max(100%,calc(100cqh * .63018));height:auto;aspect-ratio:852 / 1352;background-image:url("./assets/intro-map-a-preview.webp");background-size:100% 136.538%;background-position:50% 19.231%;background-repeat:no-repeat}
 #intro.rw-voyage-intro .rw-voyage-bottom{padding:5px 9px 7px;gap:5px;background:#061c28;border-top:1px solid #2c5967}
 #intro.rw-voyage-intro .rw-intro-boot{position:relative;padding:5px 8px 4px;border:1px solid #326777;border-radius:5px;background:#041822}
 #intro.rw-voyage-intro .rw-intro-boot-label{min-height:14px;margin:0 0 3px;font-size:10px}
