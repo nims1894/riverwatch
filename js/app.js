@@ -5921,6 +5921,11 @@ function rwCreateIntroTwinModel() {
                     const prev=rings[i-1];
                     faces.push({p:[prev[j],prev[n],ring[n],ring[j]],kind});
                     addEdge(prev[j],ring[j],j===0||j===3||j===6);
+                    // Intermediate CAD stations and panel divisions derived from the actual surface.
+                    const mix=(a,b,r)=>a.map((v,k)=>v+(b[k]-v)*r);
+                    addEdge(mix(prev[j],ring[j],.5),mix(prev[n],ring[n],.5),false);
+                    if(kind!=="hull"||j===0||j===5)
+                        addEdge(mix(prev[j],prev[n],.5),mix(ring[j],ring[n],.5),false);
                 }
             }
         }
@@ -5956,12 +5961,22 @@ function rwCreateIntroTwinModel() {
         NAVIGATION:[2.68,.44,0],CONTROL_CORE:[-.28,1.09,0],
         PROPULSION:[-3.04,-.22,0],TRIM_BALANCE:[0,-.53,.48],LOGBOOK:[-1.75,.57,0]
     };
-    return {faces,edges,anchors};
+    // Focused polygons and edges are assigned in vessel coordinates, not screen coordinates.
+    const focus={};
+    const distance=(p,a)=>Math.hypot((p[0]-a[0])/.92,(p[1]-a[1])/.68,(p[2]-a[2])/.96);
+    const center=p=>[0,1,2].map(k=>p.reduce((n,v)=>n+v[k],0)/p.length);
+    for(const [key,a] of Object.entries(anchors)){
+        const ranked=faces.map((f,i)=>({i,d:distance(center(f.p),a)})).sort((a,b)=>a.d-b.d);
+        const matches=ranked.filter(x=>x.d<=1.05);
+        const selected=(matches.length>=4?matches:ranked.slice(0,4)).map(x=>x.i);
+        focus[key]={faces:new Set(selected),edges:new Set(edges.map((e,i)=>({i,d:distance(center([e.a,e.b]),a)})).filter(x=>x.d<=1.06).map(x=>x.i))};
+    }
+    return {faces,edges,anchors,focus};
 }
 // Perspective camera: world yaw rotates the geometry, not a 2D ship image.
 function rwIntroTwinProjection(w,heroY,heroH,t) {
     const cx=w*.5,cy=heroY+heroH*.43;
-    const scale=Math.min(w/8.65,heroH/5),distance=11.4,elev=.42;
+    const scale=Math.min(w/8.12,heroH/5.10),distance=11.4,elev=.42;
     const yaw=-.62+t*Math.PI*2/24,roll=.025*Math.sin(t*.85),pitch=.022*Math.sin(t*.57+.7),bob=.08*Math.sin(t*1.25);
     const c=Math.cos(yaw),s=Math.sin(yaw),ce=Math.cos(elev),se=Math.sin(elev);
     function project(p,model=true){
@@ -6006,27 +6021,34 @@ function rwDrawIntroRiver(ctx,path,project,groundY,yaw,t){
             const relief=(side<0?1.80:.50)*Math.min(1,k*.30)*crest;
             return project([x,groundY+relief,z],false);
         };
-        for(let k=0;k<4;k++){
-            const pts=Array.from({length:26},(_,i)=>terrain(-7+i*.56,k));
+        for(let k=0;k<5;k++){
+            const pts=Array.from({length:36},(_,i)=>terrain(-7+i*.40,k));
             path(pts,k===0?"#42a8ba77":"#367f985c",k===0?.95:.55);
         }
-        for(let x=-7;x<=7;x+=.62){
-            const a=terrain(x,0),b=terrain(x,1),c=terrain(x,2),d=terrain(x,3);
-            path([a,b,c,d],"#347b9552",.6);
-            path([a,terrain(x+.62,1),c,terrain(x+.62,3)],"#2d637d3f",.5);
+        for(let x=-7;x<=7;x+=.40){
+            const a=terrain(x,0),b=terrain(x,1),c=terrain(x,2),d=terrain(x,3),e=terrain(x,4);
+            path([a,b,c,d,e],"#347b9568",.6);
+            path([a,terrain(x+.40,1),c,terrain(x+.40,3),e],"#2d637d54",.5);
         }
     }
     // Wave mesh, with travelling phase in the longitudinal river direction.
-    for(let j=0;j<=10;j++){
-        const z=-2.65+j*.53;
-        path(Array.from({length:32},(_,i)=>water(-7+i*14/31,z)),j%5===0?"#3e9faf58":"#286c8840",j%5===0?.8:.6);
+    for(let j=0;j<=17;j++){
+        const z=-2.65+j*5.3/17;
+        path(Array.from({length:38},(_,i)=>water(-7+i*14/37,z)),j%4===0?"#469eaf65":"#32789148",j%4===0?.78:.55);
     }
-    for(let i=0;i<=20;i++){
-        const x=-7+i*.70;
-        path(Array.from({length:13},(_,j)=>water(x,-2.65+j*5.3/12)),"#2b69853d",.6);
+    for(let i=0;i<=32;i++){
+        const x=-7+i*14/32;
+        path(Array.from({length:18},(_,j)=>water(x,-2.65+j*5.3/17)),i%4===0?"#418ba35b":"#2b698549",.55);
     }
+    // Subtle cross-grid intersections give the projection a measured technical surface.
+    for(let i=0;i<22;i++){
+        const u=-6.6+(i%11)*1.28,z=(i<11?-1:1)*2.3;
+        const p=water(u,z);
+        ctx.globalAlpha=.42;path([{x:p.x-1.8,y:p.y},{x:p.x+1.8,y:p.y}],"#75bacc",.7);
+    }
+    ctx.globalAlpha=1;
     // Small independent stream elements travel downstream rather than flicker in place.
-    for(let i=0;i<26;i++){
+    for(let i=0;i<38;i++){
         const v=.6+(i*7%11)*.045,x=7-wrap(i*3.17+t*v,14),z=-2.4+(i*.61803398875%1)*4.8;
         const a=water(x,z),b=water(x+.19+(i%4)*.07,z+.025*Math.sin(t+i));
         ctx.globalAlpha=.30+.27*(.5+.5*Math.sin(i*1.71+t*.75));
@@ -6080,9 +6102,9 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
     const scan=t*1.8;
     for(let i=0;i<18;i++){
         const arc=groundArc(2.72,scan-i*.042,scan-(i+1)*.042,3);
-        path([ground([0,0]),...arc],null,0,"rgba(72,210,236,"+(.12*(1-i/18))+")",true);
+        path([ground([0,0]),...arc],null,0,"rgba(157,155,255,"+(.15*(1-i/18))+")",true);
     }
-    path([ground([0,0]),ground([2.72*Math.cos(scan),2.72*Math.sin(scan)])],"#73e9efc4",.9);
+    path([ground([0,0]),ground([2.72*Math.cos(scan),2.72*Math.sin(scan)])],"#b8b5ffc9",1.05);
     for(let i=0;i<2;i++){
         const p=(t*.48+i*.5)%1;
         ctx.globalAlpha=(1-p)*.75;path(groundArc(.44+p*2.24),"#8ceef5",1.1);ctx.globalAlpha=1;
@@ -6093,18 +6115,43 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
         const g=ctx.createLinearGradient(lo.x,lo.y,hi.x,hi.y);g.addColorStop(0,"#63dce438");g.addColorStop(1,"#63dce400");
         path([lo,hi],g,1.4);
     }
-    // Sort true 3D faces then draw transparent fill & edges with depth-dependent brightness.
-    const polys=model.faces.map(face=>{const pts=face.p.map(v=>project(v));return {pts,kind:face.kind,d:pts.reduce((a,p)=>a+p.d,0)/pts.length};}).sort((a,b)=>a.d-b.d);
+    // Technical viewport border, side rulers and angle readouts are tied to visual parameters.
+    const L=7*q,R=w-7*q,T=heroY+5*q,B=heroY+heroH-5*q;
+    ctx.globalAlpha=.55;
+    for(const [x,y,dx,dy] of [[L,T,1,1],[R,T,-1,1],[L,B,1,-1],[R,B,-1,-1]]){
+        path([{x,y:y+dy*12*q},{x,y},{x:x+dx*16*q,y}],"#83d5e2",.8);
+    }
+    for(let k=1;k<14;k++){
+        const y=T+(B-T)*k/14,n=k%4===0?6*q:3*q;
+        path([{x:L,y},{x:L+n,y}],"#44798c",.65);
+        path([{x:R,y},{x:R-n,y}],"#44798c",.65);
+    }
+    ctx.globalAlpha=1;
+    // Paint target-specific surfaces in warm amber, solid enough to identify the inspected component.
+    const focus=model.focus[stage.key]||model.focus.CONTROL_CORE;
+    const focusRGB=stage.failed?"255,105,85":"255,157,58",focusStroke=stage.failed?"#ff9c89":"#ffb05d";
+    const pulseFocus=.88+.12*Math.sin(t*3.6);
+    const polys=model.faces.map((face,i)=>{const pts=face.p.map(v=>project(v));return {pts,kind:face.kind,active:focus.faces.has(i),d:pts.reduce((a,p)=>a+p.d,0)/pts.length};}).sort((a,b)=>a.d-b.d);
     for(const f of polys){
         const near=Math.max(0,Math.min(1,(f.d+3.8)/7.6));
-        const fill=f.kind==="hull"?"rgba(12,54,73,"+(.10+near*.19)+")":"rgba(26,95,116,"+(.09+near*.16)+")";
-        path(f.pts,null,0,fill,true);
+        const fill=f.active?"rgba("+focusRGB+","+((.34+near*.28)*pulseFocus)+")":f.kind==="hull"?"rgba(12,54,73,"+(.11+near*.25)+")":"rgba(26,95,116,"+(.12+near*.24)+")";
+        path(f.pts,f.active?focusStroke:null,f.active?.85*q:0,fill,true);
     }
-    const segments=model.edges.map(e=>{const a=project(e.a),b=project(e.b);return {a,b,d:(a.d+b.d)*.5,major:e.major};}).sort((a,b)=>a.d-b.d);
+    const segments=model.edges.map((e,i)=>{const a=project(e.a),b=project(e.b);return {a,b,d:(a.d+b.d)*.5,major:e.major,active:focus.edges.has(i)};}).sort((a,b)=>a.d-b.d);
     for(const e of segments){
+        if(e.active)continue;
         const near=Math.max(0,Math.min(1,(e.d+3.8)/7.6));
-        ctx.globalAlpha=(e.major?.37:.14)+near*(e.major?.56:.5);
-        path([e.a,e.b],e.major?"#9cf6fa":"#59d2e8",e.major?1.08*q:.72*q);
+        ctx.globalAlpha=(e.major?.38:.12)+near*(e.major?.56:.43);
+        path([e.a,e.b],e.major?"#a3f4fa":"#5dcbdf",e.major?1.08*q:.63*q);
+    }
+    ctx.globalAlpha=.91*pulseFocus;
+    for(const e of segments)if(e.active)path([e.a,e.b],focusStroke,e.major?1.45*q:.95*q);
+    ctx.globalAlpha=1;
+    // Mark the other named systems without inventing extra telemetry.
+    for(const [key,p] of Object.entries(model.anchors)){
+        if(key===stage.key)continue;
+        const v=project(p);ctx.globalAlpha=.48;ctx.strokeStyle="#6acbd7";ctx.lineWidth=.8;
+        ctx.strokeRect(v.x-2*q,v.y-2*q,4*q,4*q);
     }
     ctx.globalAlpha=1;
     // Actual cross-section of the wireframe at a moving model-space scan height.
@@ -6119,20 +6166,20 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
         }
         if(pts.length>=2)scanEdges.push(pts);
     }
-    ctx.save();ctx.shadowColor="#5ff5f2";ctx.shadowBlur=5*q;ctx.globalAlpha=.72;
-    for(const pts of scanEdges)path(pts,"#9dfcf5",1.25*q);
+    ctx.save();ctx.shadowColor="#a29df7";ctx.shadowBlur=5*q;ctx.globalAlpha=.92;
+    for(const pts of scanEdges)path(pts,"#c4baff",1.35*q);
     ctx.restore();
     // One anchored annotation at a time. It follows the actual projected model vertex.
     const labels=language==="ko"?{NAVIGATION:"항법 시스템",CONTROL_CORE:"제어 코어",PROPULSION:"추진 시스템",TRIM_BALANCE:"균형 제어",LOGBOOK:"항해 기록"}:{NAVIGATION:"NAVIGATION",CONTROL_CORE:"CONTROL CORE",PROPULSION:"PROPULSION",TRIM_BALANCE:"TRIM & BALANCE",LOGBOOK:"LOGBOOK"};
     const statusLabels={"SYNC FAILED":"동기화 실패","SYNC COMPLETE":"동기화 완료","SYNCING":"동기화 중","INITIALIZING":"초기화 중"};
     const status=(stage.ready?"✓ ":"")+(language==="ko"?(statusLabels[stage.status]||stage.status):stage.status);
     const anchor=project(model.anchors[stage.key]||model.anchors.CONTROL_CORE);
-    const tone=stage.failed?"#ffa98c":"#80f1ec";
+    const tone=stage.failed?"#ffa98c":"#ffb05d";
     const span=stage.ready?2.35:1.55;
     const opacity=stage.failed?1:Math.max(.25,Math.min(1,stage.cycle/.18,(span-stage.cycle)/.22));
     const font=Math.max(9,10*q),label=labels[stage.key]||"CONTROL CORE";
     ctx.font="700 "+font+"px system-ui";const labelW=ctx.measureText(label).width;
-    const right=anchor.x>cx;
+    const right=["NAVIGATION","TRIM_BALANCE"].includes(stage.key);
     const boxW=Math.max(labelW,ctx.measureText(status).width)+18*q;
     const boxH=29*q,boxX=right?w-boxW-9*q:9*q;
     // Keep annotations near the top of the hero so they cannot obscure the boot checklist.
@@ -6142,10 +6189,22 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
     ctx.beginPath();ctx.arc(anchor.x,anchor.y,2*q,0,tau);ctx.fillStyle=tone;ctx.fill();
     path([anchor,{x:anchor.x+(right?14:-14)*q,y:elbowY},{x:endX,y:elbowY}],tone,.85);
     ctx.fillStyle="#091c2ce8";ctx.fillRect(boxX,boxY,boxW,boxH);
-    ctx.strokeStyle=stage.failed?"#ab6653":"#3f899e";ctx.lineWidth=.75;ctx.strokeRect(boxX,boxY,boxW,boxH);
+    ctx.strokeStyle=stage.failed?"#ab6653":"#c88748";ctx.lineWidth=.75;ctx.strokeRect(boxX,boxY,boxW,boxH);
     ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillStyle="#d6f7fa";ctx.font="700 "+font+"px system-ui";ctx.fillText(label,boxX+8*q,boxY+9*q);
-    ctx.fillStyle=tone;ctx.font="600 "+Math.max(8,8.5*q)+"px system-ui";ctx.fillText(status,boxX+8*q,boxY+21*q);
-    ctx.restore();ctx.restore();
+    ctx.fillStyle=stage.ready?"#82e7c2":tone;ctx.font="600 "+Math.max(8,8.5*q)+"px system-ui";ctx.fillText(status,boxX+8*q,boxY+21*q);
+    ctx.restore();
+    // Actual display yaw and sweep angles (not real-world heading or sensor readings).
+    const deg=a=>String(Math.floor(((a*180/Math.PI)%360+360)%360)).padStart(3,"0")+"°";
+    const readout=(x,label,value,col)=>{
+        const pw=64*q,ph=26*q,py=B-ph-3*q;
+        ctx.fillStyle="#071a2ce9";ctx.fillRect(x,py,pw,ph);
+        ctx.strokeStyle="#345e73";ctx.lineWidth=.75;ctx.strokeRect(x,py,pw,ph);
+        ctx.textAlign="left";ctx.textBaseline="middle";ctx.font="600 "+8*q+"px system-ui";ctx.fillStyle="#9ab8c8";ctx.fillText(label,x+5*q,py+7*q);
+        ctx.font="700 "+11*q+"px monospace";ctx.fillStyle=col;ctx.textAlign="right";ctx.fillText(value,x+pw-5*q,py+18*q);
+    };
+    readout(L+4*q,language==="ko"?"뷰 각도":"VIEW YAW",deg(yaw),"#9deff4");
+    readout(R-68*q,language==="ko"?"스캔각":"SCAN AZ",deg(scan),"#c4baff");
+    ctx.restore();
 }
 
 // Intro indicators use exactly the existing computed values and never initiate requests.
@@ -6170,12 +6229,13 @@ function rwCreateIntroMetricAnimator(){
         return values.slice();
     };
 }
-function rwPaintIntroMetrics(nodes,values,language){
+function rwPaintIntroMetrics(nodes,values,language,stage){
     nodes.forEach((node,i)=>{
         if(!node)return;
         const spec=rwIntroMetricSpec[i],v=values[i],valid=v!==null&&Number.isFinite(v);
         const label=language==="ko"?spec.ko:spec.en,title=language==="ko"?spec.koTitle:spec.title;
-        const value=valid?v.toFixed(spec.decimals)+spec.suffix:"—";
+        const waiting=stage.failed?(language==="ko"?"실패":"FAIL"):stage.ready?(language==="ko"?"없음":"N/A"):stage.status==="INITIALIZING"?(language==="ko"?"초기화":"INIT"):(language==="ko"?"동기화":"SYNC");
+        const value=valid?v.toFixed(spec.decimals)+spec.suffix:waiting;
         const percentage=valid?Math.max(0,Math.min(100,v/spec.max*100)):0;
         const labelEl=node.querySelector(".rw-intro-metric-label"),valueEl=node.querySelector(".rw-intro-metric-value");
         if(labelEl&&labelEl.textContent!==label)labelEl.textContent=label;
@@ -6184,6 +6244,8 @@ function rwPaintIntroMetrics(nodes,values,language){
         if(node.style.getPropertyValue("--rw-meter-fill")!==bar)node.style.setProperty("--rw-meter-fill",bar);
         if(node.title!==title)node.title=title;
         node.classList.toggle("unavailable",!valid);
+        node.classList.toggle("pending",!valid&&!stage.ready&&!stage.failed);
+        node.classList.toggle("failed",!valid&&stage.failed);
     });
 }
 let rwIntroAnimation;
@@ -6207,7 +6269,7 @@ function initRiverWatchIntro() {
         </div>
         <div class="rw-intro-hero" aria-hidden="true"></div>
         <div class="rw-intro-metrics" data-rw-no-translate>
-          ${rwIntroMetricSpec.map(m=>'<div class="rw-intro-metric unavailable" title="'+m.title+'"><span class="rw-intro-metric-label">'+m.en+'</span><b class="rw-intro-metric-value">—</b><i class="rw-intro-metric-bar" aria-hidden="true"></i></div>').join("")}
+          ${rwIntroMetricSpec.map(m=>'<div class="rw-intro-metric unavailable" title="'+m.title+'"><span class="rw-intro-metric-label">'+m.en+'</span><b class="rw-intro-metric-value">INIT</b><i class="rw-intro-metric-bar" aria-hidden="true"></i></div>').join("")}
         </div>
         <div class="rw-intro-crew">
           <div><span>Captain</span><b>NIMS</b></div>
@@ -6247,7 +6309,7 @@ function initRiverWatchIntro() {
 #intro.rw-intro-v2 .rw-intro-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:-5px}
 #intro.rw-intro-v2 .rw-intro-metric{position:relative;display:flex;flex-direction:column;gap:3px;min-width:0;padding:6px 6px 5px;text-align:left;border:1px solid #295367;border-radius:6px;background:#0a1d2bd9;color:#8cebf0}
 #intro.rw-intro-v2 .rw-intro-metric-label{font-size:clamp(8px,2.2vw,10px);font-weight:700;line-height:1.1;letter-spacing:.025em;color:#a2becb;white-space:nowrap}
-#intro.rw-intro-v2 .rw-intro-metric-value{font-size:clamp(13px,3.65vw,17px);font-weight:700;line-height:1.15;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+#intro.rw-intro-v2 .rw-intro-metric-value{font-size:clamp(13px,3.65vw,17px);font-weight:700;line-height:1.15;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.025em;width:100%;text-align:right}
 #intro.rw-intro-v2 .rw-intro-metric-bar{position:relative;display:block;width:100%;height:3px;border-radius:4px;background:#224659;overflow:hidden}
 #intro.rw-intro-v2 .rw-intro-metric-bar::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--rw-meter-fill,0%);background:#6de9e8;border-radius:4px}
 #intro.rw-intro-v2 .rw-intro-metric:nth-child(2),#intro.rw-intro-v2 .rw-intro-metric:nth-child(4){color:#7de2ba}
@@ -6295,6 +6357,55 @@ function initRiverWatchIntro() {
 @media(max-width:360px){#intro.rw-intro-v2 .rw-intro-shell{gap:8px;padding:13px 12px}#intro.rw-intro-v2 .rw-intro-langs{top:7px;right:7px}#intro.rw-intro-v2 .rw-intro-langs button{min-width:27px;height:25px}#intro.rw-intro-v2 .rw-intro-hero{height:166px}#intro.rw-intro-v2 .rw-intro-step{gap:5px}#intro.rw-intro-v2 .rw-intro-meter{height:3px}}
 @media(max-height:690px) and (max-width:640px){#intro.rw-intro-v2 .rw-intro-shell{gap:7px;padding-top:12px;padding-bottom:12px}#intro.rw-intro-v2 .rw-intro-identity img{width:51px;height:51px}#intro.rw-intro-v2 .rw-intro-hero{height:158px}#intro.rw-intro-v2 .rw-intro-crew{padding:6px 0}#intro.rw-intro-v2 .rw-intro-step{min-height:24px}#intro.rw-intro-v2 .rw-intro-enter{height:44px;min-height:44px}}
 @media(prefers-reduced-motion:reduce){#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{animation-duration:2s}#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{animation-duration:4.4s}}
+
+#intro.rw-intro-v2 .rw-intro-metric.unavailable .rw-intro-metric-value{font-size:clamp(11px,3.2vw,14px);color:#80b3c4;letter-spacing:.02em}
+#intro.rw-intro-v2 .rw-intro-metric.pending .rw-intro-metric-bar::after{width:42%;background:#8ad8ef;animation:rwTwinMetricPending 1.7s ease-in-out infinite}
+#intro.rw-intro-v2 .rw-intro-metric.failed .rw-intro-metric-value{color:#ffac90}
+@keyframes rwTwinMetricPending{0%{transform:translateX(-105%);opacity:.45}50%{opacity:1}100%{transform:translateX(242%);opacity:.45}}
+/* Fit the intro within the mobile visual viewport, reserving the existing authentication footer. */
+@media(max-width:640px) and (min-height:460px){
+ #intro.rw-intro-v2{--rw-auth-footer:0px;box-sizing:border-box!important;min-height:0!important;height:calc(100vh - var(--rw-auth-footer))!important;height:calc(100dvh - var(--rw-auth-footer))!important;padding:max(6px,env(safe-area-inset-top)) max(7px,env(safe-area-inset-right)) 6px max(7px,env(safe-area-inset-left))!important;overflow:hidden!important}
+ body:not([data-rw-locked]) #intro.rw-intro-v2{--rw-auth-footer:calc(50px + env(safe-area-inset-bottom))}
+ #intro.rw-intro-v2 .rw-intro-shell{max-height:100%;height:auto;gap:5px;padding:10px 10px 9px;overflow:auto;overscroll-behavior:contain;border-radius:12px}
+ #intro.rw-intro-v2 .rw-intro-shell>:not(canvas):not(.rw-intro-hero){flex:none}
+ #intro.rw-intro-v2 .rw-intro-identity{display:grid;grid-template-columns:43px minmax(0,1fr);grid-template-rows:auto auto auto;column-gap:9px;row-gap:1px;text-align:left;align-items:center;padding:0 65px 0 2px}
+ #intro.rw-intro-v2 .rw-intro-identity img{grid-row:1/4;grid-column:1;width:43px;height:43px;justify-self:center;margin:0}
+ #intro.rw-intro-v2 .rw-intro-vessel{grid-column:2;line-height:1.1;font-size:10px}
+ #intro.rw-intro-v2 h1{grid-column:2;font-size:clamp(22px,6.5vw,30px);line-height:1.02;white-space:nowrap;letter-spacing:-.035em}
+ #intro.rw-intro-v2 .rw-intro-version{grid-column:2;justify-content:flex-start;gap:6px;font-size:10px;white-space:nowrap}
+ #intro.rw-intro-v2 .rw-intro-version i{display:none}
+ #intro.rw-intro-v2 .rw-intro-langs{top:8px;right:8px}
+ #intro.rw-intro-v2 .rw-intro-langs button{height:24px;min-width:26px;font-size:10px}
+ #intro.rw-intro-v2 .rw-intro-hero{height:clamp(170px,76vw,315px);min-height:106px;flex:1 1 auto}
+ #intro.rw-intro-v2 .rw-intro-metrics{margin-top:0;gap:4px}
+ #intro.rw-intro-v2 .rw-intro-metric{padding:5px 5px 4px;gap:2px;border-radius:4px}
+ #intro.rw-intro-v2 .rw-intro-metric-label{font-size:9px}
+ #intro.rw-intro-v2 .rw-intro-metric-value{font-size:clamp(14px,3.7vw,17px)}
+ #intro.rw-intro-v2 .rw-intro-crew{padding:5px 2px;border-radius:4px}
+ #intro.rw-intro-v2 .rw-intro-crew>div{flex-direction:row;justify-content:center;gap:5px;flex-wrap:wrap}
+ #intro.rw-intro-v2 .rw-intro-crew span{font-size:9px}
+ #intro.rw-intro-v2 .rw-intro-crew b{font-size:12px}
+ #intro.rw-intro-v2 .rw-intro-philosophy{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:1px 6px;font-size:clamp(10px,2.7vw,12px);line-height:1.2;padding:2px 0}
+ #intro.rw-intro-v2 .rw-intro-philosophy p{white-space:nowrap}
+ #intro.rw-intro-v2 .rw-intro-boot{padding:5px 7px 3px;border-radius:6px}
+ #intro.rw-intro-v2 .rw-intro-boot-label{font-size:9px;line-height:1.1;margin:0 0 3px}
+ #intro.rw-intro-v2 .rw-intro-step{min-height:20px;font-size:10px;gap:6px;grid-template-columns:minmax(0,1fr) 30% 16px;line-height:1.08}
+ #intro.rw-intro-v2 .rw-intro-step .boot-mark{width:14px;height:14px;font-size:9px}
+ #intro.rw-intro-v2 .rw-intro-enter{height:44px;min-height:44px;font-size:14px;border-radius:6px;position:sticky!important;bottom:0;z-index:3!important}
+ #intro.rw-intro-v2 .rw-intro-failure{padding:3px 0;font-size:10px}
+ #intro.rw-intro-v2 .rw-intro-retry{min-height:32px;padding:4px!important}
+}
+@media(max-width:640px) and (min-height:460px) and (max-height:620px){
+ #intro.rw-intro-v2 .rw-intro-shell{gap:4px;padding:7px 8px}
+ #intro.rw-intro-v2 .rw-intro-hero{height:clamp(125px,calc(100dvh - 335px),235px);min-height:100px}
+ #intro.rw-intro-v2 .rw-intro-identity{grid-template-columns:35px minmax(0,1fr);column-gap:7px}
+ #intro.rw-intro-v2 .rw-intro-identity img{width:35px;height:35px}
+ #intro.rw-intro-v2 h1{font-size:23px}
+ #intro.rw-intro-v2 .rw-intro-crew{padding:4px 0}
+ #intro.rw-intro-v2 .rw-intro-step{min-height:19px}
+}
+@media(prefers-reduced-motion:reduce){#intro.rw-intro-v2 .rw-intro-metric.pending .rw-intro-metric-bar::after{animation-duration:3s}}
+
 `;
     document.head.append(css);
     intro.querySelectorAll("[data-rw-lang]").forEach(b=>b.addEventListener("click",()=>rwSetLanguage(b.dataset.rwLang)));
@@ -6313,7 +6424,7 @@ function initRiverWatchIntro() {
         rwDrawIntroTwin(ctx,twin,width,height,heroY,heroH,t,stage,language);
         const ready=stage.ready===true&&riverwatchBootReady&&document.body.dataset.rwLocked!=="true"&&window.RWSecure?.isActive();
         const calc=ready&&typeof riverwatch!=="undefined"?riverwatch.calc:null;
-        rwPaintIntroMetrics(metricNodes,animateMetrics(rwIntroMetricsSnapshot(calc,ready),t),language);
+        rwPaintIntroMetrics(metricNodes,animateMetrics(rwIntroMetricsSnapshot(calc,ready),t),language,stage);
     }
     function size(){
         const box=shell.getBoundingClientRect(),radar=hero.getBoundingClientRect();
