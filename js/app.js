@@ -5977,7 +5977,7 @@ function rwCreateIntroTwinModel() {
 function rwIntroTwinProjection(w,heroY,heroH,t) {
     const cx=w*.5,cy=heroY+heroH*.43;
     const scale=Math.min(w/8.12,heroH/5.10),distance=11.4,elev=.42;
-    const yaw=-.62+t*Math.PI*2/24,roll=.025*Math.sin(t*.85),pitch=.022*Math.sin(t*.57+.7),bob=.08*Math.sin(t*1.25);
+    const yaw=-.62+t*Math.PI*2/40,roll=.012*Math.sin(t*.5),pitch=.012*Math.sin(t*.4+.7),bob=.035*Math.sin(t*.7);
     const c=Math.cos(yaw),s=Math.sin(yaw),ce=Math.cos(elev),se=Math.sin(elev);
     function project(p,model=true){
         let [x,y,z]=p;
@@ -5999,17 +5999,17 @@ function rwIntroTwinStage(monitor,steps,t,origin=0) {
     const all=["NAVIGATION","CONTROL_CORE","PROPULSION","TRIM_BALANCE","LOGBOOK"];
     if(state==="failed"){
         const index=steps.findIndex(e=>e?.classList?.contains("failed"));
-        return {key:index===2?"LOGBOOK":index===1?core[Math.floor(phase/1.55)%core.length]:"CONTROL_CORE",status:"SYNC FAILED",failed:true,ready:false,cycle:phase%1.55};
+        return {key:index===2?"LOGBOOK":"CONTROL_CORE",status:"SYNC FAILED",failed:true,ready:false,cycle:phase%1.55};
     }
-    if(state==="ready")return {key:all[Math.floor(phase/2.35)%all.length],status:"SYNC COMPLETE",ready:true,cycle:phase%2.35};
+    if(state==="ready")return {key:all[Math.floor(phase/5)%all.length],status:"SYNC COMPLETE",ready:true,cycle:phase%5};
     const active=steps.findIndex(e=>e?.classList?.contains("active"));
     if(active===2)return {key:"LOGBOOK",status:"SYNCING",cycle:phase%1.55};
-    if(active===1)return {key:core[Math.floor(phase/1.55)%core.length],status:"SYNCING",cycle:phase%1.55};
+    if(active===1)return {key:core[Math.floor(phase/4)%core.length],status:"SYNCING",cycle:phase%4};
     return {key:"CONTROL_CORE",status:"INITIALIZING",cycle:phase%1.55};
 }
 // River scenery is illustrative geometry, never geographic or sensor data.
 function rwDrawIntroRiver(ctx,path,project,groundY,yaw,t){
-    const water=(x,z)=>project([x,groundY+.085*Math.sin(x*1.8+t*1.6+z*.67)+.036*Math.sin(x*3.1-z*1.4+t*2.1),z],false);
+    const water=(x,z)=>project([x,groundY+.045*Math.sin(x*1.8+t*.55+z*.67)+.018*Math.sin(x*3.1-z*1.4+t*.65),z],false);
     const tau=Math.PI*2,wrap=(a,b)=>((a%b)+b)%b;
     const shore=(x,side)=>side*(2.94+.20*Math.sin(x*.72+side*.7)+.13*Math.sin(x*1.47+2));
     // Terrain stays in world coordinates while the vessel's display model yaws.
@@ -6023,35 +6023,35 @@ function rwDrawIntroRiver(ctx,path,project,groundY,yaw,t){
         };
         for(let k=0;k<5;k++){
             const pts=Array.from({length:36},(_,i)=>terrain(-7+i*.40,k));
-            path(pts,k===0?"#42a8ba77":"#367f985c",k===0?.95:.55);
+            path(pts,k===0?"#42a8ba38":"#367f9824",k===0?.95:.55);
         }
         for(let x=-7;x<=7;x+=.40){
             const a=terrain(x,0),b=terrain(x,1),c=terrain(x,2),d=terrain(x,3),e=terrain(x,4);
-            path([a,b,c,d,e],"#347b9568",.6);
-            path([a,terrain(x+.40,1),c,terrain(x+.40,3),e],"#2d637d54",.5);
+            path([a,b,c,d,e],"#347b952b",.6);
+            path([a,terrain(x+.40,1),c,terrain(x+.40,3),e],"#2d637d1b",.5);
         }
     }
     // Wave mesh, with travelling phase in the longitudinal river direction.
     for(let j=0;j<=17;j++){
         const z=-2.65+j*5.3/17;
-        path(Array.from({length:38},(_,i)=>water(-7+i*14/37,z)),j%4===0?"#469eaf65":"#32789148",j%4===0?.78:.55);
+        path(Array.from({length:38},(_,i)=>water(-7+i*14/37,z)),j%4===0?"#469eaf29":"#32789120",j%4===0?.78:.55);
     }
     for(let i=0;i<=32;i++){
         const x=-7+i*14/32;
-        path(Array.from({length:18},(_,j)=>water(x,-2.65+j*5.3/17)),i%4===0?"#418ba35b":"#2b698549",.55);
+        path(Array.from({length:18},(_,j)=>water(x,-2.65+j*5.3/17)),i%4===0?"#418ba328":"#2b69851c",.55);
     }
     // Subtle cross-grid intersections give the projection a measured technical surface.
     for(let i=0;i<22;i++){
         const u=-6.6+(i%11)*1.28,z=(i<11?-1:1)*2.3;
         const p=water(u,z);
-        ctx.globalAlpha=.42;path([{x:p.x-1.8,y:p.y},{x:p.x+1.8,y:p.y}],"#75bacc",.7);
+        ctx.globalAlpha=.21;path([{x:p.x-1.8,y:p.y},{x:p.x+1.8,y:p.y}],"#75bacc",.7);
     }
     ctx.globalAlpha=1;
     // Small independent stream elements travel downstream rather than flicker in place.
-    for(let i=0;i<38;i++){
-        const v=.6+(i*7%11)*.045,x=7-wrap(i*3.17+t*v,14),z=-2.4+(i*.61803398875%1)*4.8;
+    for(let i=0;i<14;i++){
+        const v=.22+(i*7%11)*.02,x=7-wrap(i*3.17+t*v,14),z=-2.4+(i*.61803398875%1)*4.8;
         const a=water(x,z),b=water(x+.19+(i%4)*.07,z+.025*Math.sin(t+i));
-        ctx.globalAlpha=.30+.27*(.5+.5*Math.sin(i*1.71+t*.75));
+        ctx.globalAlpha=.22;
         path([a,b],"#6cdbeb",.7);
     }
     ctx.globalAlpha=1;
@@ -6066,11 +6066,11 @@ function rwDrawIntroRiver(ctx,path,project,groundY,yaw,t){
         for(let k=0;k<3;k++){
             const p=.5+.5*Math.sin(t*1.5+k*1.1),start=.08+k*.11;
             const points=Array.from({length:15},(_,j)=>wakePoint(start+j*.15,side,k));
-            ctx.globalAlpha=(.34-k*.075)*(.78+.22*p);path(points,"#77dbe6",k===0?1.05:.65);
+            ctx.globalAlpha=(.23-k*.055)*(.9+.1*p);path(points,"#77dbe6",k===0?1.05:.65);
         }
         for(let k=0;k<5;k++){
             const d=wrap(t*.62+k*.44,2.2);
-            ctx.globalAlpha=.43*(1-d/2.2);
+            ctx.globalAlpha=.18*(1-d/2.2);
             path([wakePoint(d,side,0),wakePoint(d+.13,side,0)],"#b4faff",1.2);
         }
     }
@@ -6094,20 +6094,10 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
     // Simulated terrain and moving water take the place of the static flat grid.
     rwDrawIntroRiver(ctx,path,project,groundY,yaw,t);
     // The scan remains a distinct, stable reference plane above the moving mesh.
-    for(const r of [.85,1.52,2.25,2.75])path(groundArc(r),r===2.75?"#56dceb91":"#337b914e",r===2.75?1.05:.7);
+    for(const r of [.85,1.52,2.25,2.75])path(groundArc(r),r===2.75?"#56dceb50":"#337b9133",r===2.75?1.05:.7);
     for(let k=0;k<48;k++){
         const a=k*tau/48,len=k%6===0?.15:.065;
-        path([ground([(2.75-len)*Math.cos(a),(2.75-len)*Math.sin(a)]),ground([2.75*Math.cos(a),2.75*Math.sin(a)])],"#74c8d56b",.75);
-    }
-    const scan=t*1.8;
-    for(let i=0;i<18;i++){
-        const arc=groundArc(2.72,scan-i*.042,scan-(i+1)*.042,3);
-        path([ground([0,0]),...arc],null,0,"rgba(157,155,255,"+(.15*(1-i/18))+")",true);
-    }
-    path([ground([0,0]),ground([2.72*Math.cos(scan),2.72*Math.sin(scan)])],"#b8b5ffc9",1.05);
-    for(let i=0;i<2;i++){
-        const p=(t*.48+i*.5)%1;
-        ctx.globalAlpha=(1-p)*.75;path(groundArc(.44+p*2.24),"#8ceef5",1.1);ctx.globalAlpha=1;
+        path([ground([(2.75-len)*Math.cos(a),(2.75-len)*Math.sin(a)]),ground([2.75*Math.cos(a),2.75*Math.sin(a)])],"#74c8d535",.65);
     }
     // Faint upward projection rays make the physical gap under the hull visible.
     for(const x of [-1.7,0,1.7]){
@@ -6117,7 +6107,7 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
     }
     // Technical viewport border, side rulers and angle readouts are tied to visual parameters.
     const L=7*q,R=w-7*q,T=heroY+5*q,B=heroY+heroH-5*q;
-    ctx.globalAlpha=.55;
+    ctx.globalAlpha=.35;
     for(const [x,y,dx,dy] of [[L,T,1,1],[R,T,-1,1],[L,B,1,-1],[R,B,-1,-1]]){
         path([{x,y:y+dy*12*q},{x,y},{x:x+dx*16*q,y}],"#83d5e2",.8);
     }
@@ -6130,32 +6120,25 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
     // Paint target-specific surfaces in warm amber, solid enough to identify the inspected component.
     const focus=model.focus[stage.key]||model.focus.CONTROL_CORE;
     const focusRGB=stage.failed?"255,105,85":"255,157,58",focusStroke=stage.failed?"#ff9c89":"#ffb05d";
-    const pulseFocus=.88+.12*Math.sin(t*3.6);
+    const pulseFocus=1;
     const polys=model.faces.map((face,i)=>{const pts=face.p.map(v=>project(v));return {pts,kind:face.kind,active:focus.faces.has(i),d:pts.reduce((a,p)=>a+p.d,0)/pts.length};}).sort((a,b)=>a.d-b.d);
     for(const f of polys){
         const near=Math.max(0,Math.min(1,(f.d+3.8)/7.6));
-        const fill=f.active?"rgba("+focusRGB+","+((.34+near*.28)*pulseFocus)+")":f.kind==="hull"?"rgba(12,54,73,"+(.11+near*.25)+")":"rgba(26,95,116,"+(.12+near*.24)+")";
+        const fill=f.active?"rgba("+focusRGB+","+((.26+near*.24)*pulseFocus)+")":f.kind==="hull"?"rgba(12,54,73,"+(.11+near*.25)+")":"rgba(26,95,116,"+(.12+near*.24)+")";
         path(f.pts,f.active?focusStroke:null,f.active?.85*q:0,fill,true);
     }
     const segments=model.edges.map((e,i)=>{const a=project(e.a),b=project(e.b);return {a,b,d:(a.d+b.d)*.5,major:e.major,active:focus.edges.has(i)};}).sort((a,b)=>a.d-b.d);
     for(const e of segments){
         if(e.active)continue;
         const near=Math.max(0,Math.min(1,(e.d+3.8)/7.6));
-        ctx.globalAlpha=(e.major?.38:.12)+near*(e.major?.56:.43);
+        ctx.globalAlpha=(e.major?.38:.09)+near*(e.major?.48:.28);
         path([e.a,e.b],e.major?"#a3f4fa":"#5dcbdf",e.major?1.08*q:.63*q);
     }
     ctx.globalAlpha=.91*pulseFocus;
     for(const e of segments)if(e.active)path([e.a,e.b],focusStroke,e.major?1.45*q:.95*q);
     ctx.globalAlpha=1;
-    // Mark the other named systems without inventing extra telemetry.
-    for(const [key,p] of Object.entries(model.anchors)){
-        if(key===stage.key)continue;
-        const v=project(p);ctx.globalAlpha=.48;ctx.strokeStyle="#6acbd7";ctx.lineWidth=.8;
-        ctx.strokeRect(v.x-2*q,v.y-2*q,4*q,4*q);
-    }
-    ctx.globalAlpha=1;
     // Actual cross-section of the wireframe at a moving model-space scan height.
-    const scanY=-.72+((t*.25)%1)*1.84,scanEdges=[];
+    const scanY=.2-.92*Math.cos(t*Math.PI*2/10),scanEdges=[];
     for(const f of model.faces){
         const pts=[];
         for(let i=0;i<f.p.length;i++){
@@ -6166,7 +6149,7 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
         }
         if(pts.length>=2)scanEdges.push(pts);
     }
-    ctx.save();ctx.shadowColor="#a29df7";ctx.shadowBlur=5*q;ctx.globalAlpha=.92;
+    ctx.save();ctx.shadowColor="#a29df7";ctx.shadowBlur=2*q;ctx.globalAlpha=.78;
     for(const pts of scanEdges)path(pts,"#c4baff",1.35*q);
     ctx.restore();
     // One anchored annotation at a time. It follows the actual projected model vertex.
@@ -6175,17 +6158,16 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
     const status=(stage.ready?"✓ ":"")+(language==="ko"?(statusLabels[stage.status]||stage.status):stage.status);
     const anchor=project(model.anchors[stage.key]||model.anchors.CONTROL_CORE);
     const tone=stage.failed?"#ffa98c":"#ffb05d";
-    const span=stage.ready?2.35:1.55;
-    const opacity=stage.failed?1:Math.max(.25,Math.min(1,stage.cycle/.18,(span-stage.cycle)/.22));
+    const opacity=1;
     const font=Math.max(9,10*q),label=labels[stage.key]||"CONTROL CORE";
     ctx.font="700 "+font+"px system-ui";const labelW=ctx.measureText(label).width;
-    const right=["NAVIGATION","TRIM_BALANCE"].includes(stage.key);
-    const boxW=Math.max(labelW,ctx.measureText(status).width)+18*q;
+    const right=false;
+    const boxW=Math.max(132*q,labelW+18*q,ctx.measureText(status).width+18*q);
     const boxH=29*q,boxX=right?w-boxW-9*q:9*q;
     // Keep annotations near the top of the hero so they cannot obscure the boot checklist.
     const boxY=heroY+8*q,endX=right?boxX:boxX+boxW,elbowY=boxY+boxH*.5;
     ctx.save();ctx.globalAlpha=opacity;
-    ctx.beginPath();ctx.arc(anchor.x,anchor.y,5*q+Math.sin(t*4)*1.1*q,0,tau);ctx.strokeStyle=tone;ctx.lineWidth=1;ctx.stroke();
+    ctx.beginPath();ctx.arc(anchor.x,anchor.y,5*q,0,tau);ctx.strokeStyle=tone;ctx.lineWidth=1;ctx.stroke();
     ctx.beginPath();ctx.arc(anchor.x,anchor.y,2*q,0,tau);ctx.fillStyle=tone;ctx.fill();
     path([anchor,{x:anchor.x+(right?14:-14)*q,y:elbowY},{x:endX,y:elbowY}],tone,.85);
     ctx.fillStyle="#091c2ce8";ctx.fillRect(boxX,boxY,boxW,boxH);
@@ -6193,17 +6175,6 @@ function rwDrawIntroTwin(ctx,model,w,h,heroY,heroH,t,stage,language="en") {
     ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillStyle="#d6f7fa";ctx.font="700 "+font+"px system-ui";ctx.fillText(label,boxX+8*q,boxY+9*q);
     ctx.fillStyle=stage.ready?"#82e7c2":tone;ctx.font="600 "+Math.max(8,8.5*q)+"px system-ui";ctx.fillText(status,boxX+8*q,boxY+21*q);
     ctx.restore();
-    // Actual display yaw and sweep angles (not real-world heading or sensor readings).
-    const deg=a=>String(Math.floor(((a*180/Math.PI)%360+360)%360)).padStart(3,"0")+"°";
-    const readout=(x,label,value,col)=>{
-        const pw=64*q,ph=26*q,py=B-ph-3*q;
-        ctx.fillStyle="#071a2ce9";ctx.fillRect(x,py,pw,ph);
-        ctx.strokeStyle="#345e73";ctx.lineWidth=.75;ctx.strokeRect(x,py,pw,ph);
-        ctx.textAlign="left";ctx.textBaseline="middle";ctx.font="600 "+8*q+"px system-ui";ctx.fillStyle="#9ab8c8";ctx.fillText(label,x+5*q,py+7*q);
-        ctx.font="700 "+11*q+"px monospace";ctx.fillStyle=col;ctx.textAlign="right";ctx.fillText(value,x+pw-5*q,py+18*q);
-    };
-    readout(L+4*q,language==="ko"?"뷰 각도":"VIEW YAW",deg(yaw),"#9deff4");
-    readout(R-68*q,language==="ko"?"스캔각":"SCAN AZ",deg(scan),"#c4baff");
     ctx.restore();
 }
 
@@ -6217,24 +6188,12 @@ const rwIntroMetricSpec=[
 function rwIntroMetricsSnapshot(calc,ready){
     return rwIntroMetricSpec.map(m=>ready&&typeof calc?.[m.key]==="number"&&Number.isFinite(calc[m.key])?calc[m.key]:null);
 }
-function rwCreateIntroMetricAnimator(){
-    let values=rwIntroMetricSpec.map(()=>null),from=values.slice(),target=values.slice(),started=0;
-    return (next,t)=>{
-        const p=Math.max(0,Math.min(1,(t-started)/1.15));
-        values=target.map((v,i)=>v===null?null:p===1?v:(from[i]??0)+(v-(from[i]??0))*(1-(1-p)**3));
-        if(next.some((v,i)=>v!==target[i])){
-            from=values.slice();target=next.slice();started=t;
-            values=target.map((v,i)=>v===null?null:from[i]??0);
-        }
-        return values.slice();
-    };
-}
-function rwPaintIntroMetrics(nodes,values,language,stage){
+function rwPaintIntroMetrics(nodes,values,language,stage,ready){
     nodes.forEach((node,i)=>{
         if(!node)return;
         const spec=rwIntroMetricSpec[i],v=values[i],valid=v!==null&&Number.isFinite(v);
         const label=language==="ko"?spec.ko:spec.en,title=language==="ko"?spec.koTitle:spec.title;
-        const waiting=stage.failed?(language==="ko"?"실패":"FAIL"):stage.ready?(language==="ko"?"없음":"N/A"):stage.status==="INITIALIZING"?(language==="ko"?"초기화":"INIT"):(language==="ko"?"동기화":"SYNC");
+        const waiting=stage.failed?(language==="ko"?"실패":"FAIL"):ready?(language==="ko"?"없음":"N/A"):(language==="ko"?"대기":"WAIT");
         const value=valid?v.toFixed(spec.decimals)+spec.suffix:waiting;
         const percentage=valid?Math.max(0,Math.min(100,v/spec.max*100)):0;
         const labelEl=node.querySelector(".rw-intro-metric-label"),valueEl=node.querySelector(".rw-intro-metric-value");
@@ -6244,7 +6203,7 @@ function rwPaintIntroMetrics(nodes,values,language,stage){
         if(node.style.getPropertyValue("--rw-meter-fill")!==bar)node.style.setProperty("--rw-meter-fill",bar);
         if(node.title!==title)node.title=title;
         node.classList.toggle("unavailable",!valid);
-        node.classList.toggle("pending",!valid&&!stage.ready&&!stage.failed);
+        node.classList.toggle("pending",!valid&&!ready&&!stage.failed);
         node.classList.toggle("failed",!valid&&stage.failed);
     });
 }
@@ -6269,7 +6228,7 @@ function initRiverWatchIntro() {
         </div>
         <div class="rw-intro-hero" aria-hidden="true"></div>
         <div class="rw-intro-metrics" data-rw-no-translate>
-          ${rwIntroMetricSpec.map(m=>'<div class="rw-intro-metric unavailable" title="'+m.title+'"><span class="rw-intro-metric-label">'+m.en+'</span><b class="rw-intro-metric-value">INIT</b><i class="rw-intro-metric-bar" aria-hidden="true"></i></div>').join("")}
+          ${rwIntroMetricSpec.map(m=>'<div class="rw-intro-metric unavailable" title="'+m.title+'"><span class="rw-intro-metric-label">'+m.en+'</span><b class="rw-intro-metric-value">WAIT</b><i class="rw-intro-metric-bar" aria-hidden="true"></i></div>').join("")}
         </div>
         <div class="rw-intro-crew">
           <div><span>Captain</span><b>NIMS</b></div>
@@ -6334,11 +6293,11 @@ function initRiverWatchIntro() {
 #intro.rw-intro-v2 .rw-intro-step.done{color:#d8f1f4}
 #intro.rw-intro-v2 .rw-intro-step.done .rw-intro-meter::after{transform:scaleX(1);background:#55cdb4}
 #intro.rw-intro-v2 .rw-intro-step.active{color:#70e5fa}
-#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{transform:translateX(-100%) scaleX(.45);animation:rwIntroLoad 1.3s ease-in-out infinite}
+#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{transform:translateX(75%) scaleX(.25);animation:none}
 #intro.rw-intro-v2 .rw-intro-step.failed{color:#ffad91}
 #intro.rw-intro-v2 .rw-intro-step.failed .rw-intro-meter::after{background:#ff8f80;transform:scaleX(1)}
 #intro.rw-intro-v2 .rw-intro-step .boot-mark{display:flex!important;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;font-size:10px;line-height:1;color:#7395a7;border:1px solid #365368;margin:0;animation:none!important}
-#intro.rw-intro-v2 .rw-intro-step.done .boot-mark{color:#63e2bf;border-color:#50cfad;background:#17433c;animation:rwTwinCheckIn .36s ease-out both!important}
+#intro.rw-intro-v2 .rw-intro-step.done .boot-mark{color:#63e2bf;border-color:#50cfad;background:#17433c;animation:none!important}
 @keyframes rwTwinCheckIn{0%{transform:scale(.65);opacity:.4;box-shadow:0 0 0 0 #56ded555}60%{transform:scale(1.13);opacity:1;box-shadow:0 0 8px 2px #56ded555}100%{transform:scale(1);opacity:1;box-shadow:none}}
 #intro.rw-intro-v2 .rw-intro-step.done .rw-intro-meter::after{transition:transform .23s ease-out}
 #intro.rw-intro-v2 .rw-intro-step.active .boot-mark{color:#6de5fa;border-color:#60cce9}
@@ -6348,7 +6307,7 @@ function initRiverWatchIntro() {
 #intro.rw-intro-v2 .rw-intro-retry:disabled{display:none!important}
 #intro.rw-intro-v2 .rw-intro-enter{display:flex!important;align-items:center;justify-content:center;position:relative!important;gap:10px;height:48px;min-height:48px;border-radius:10px;margin:0!important;padding:0 14px!important;width:100%;font-size:16px;letter-spacing:.05em;font-weight:800;line-height:1.15;color:#cff9ff;border:1px solid #50cede;background:linear-gradient(180deg,#174a5f,#0c2738);box-shadow:inset 0 0 18px #41dded20;cursor:pointer}
 #intro.rw-intro-v2 .rw-intro-enter:not(:disabled){box-shadow:inset 0 0 18px #41dded24,0 0 12px #38d2e71e;color:#dffbff;overflow:hidden}
-#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,#8aeaff22 48%,transparent 64%);transform:translateX(-100%);animation:rwIntroReadyPass 3s ease-in-out infinite;pointer-events:none}
+#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,#8aeaff22 48%,transparent 64%);transform:translateX(-100%);animation:rwIntroReadyPass 1.4s ease-out 1 both;pointer-events:none}
 @keyframes rwIntroReadyPass{0%,25%{transform:translateX(-100%)}80%,100%{transform:translateX(100%)}}
 #intro.rw-intro-v2 .rw-intro-enter:disabled{color:#718d9e;background:#0f2534;border-color:#345366;cursor:wait;box-shadow:none}
 #intro.rw-intro-v2 .rw-intro-enter svg{width:20px;height:20px;flex:none}
@@ -6358,10 +6317,10 @@ function initRiverWatchIntro() {
 @media(max-height:690px) and (max-width:640px){#intro.rw-intro-v2 .rw-intro-shell{gap:7px;padding-top:12px;padding-bottom:12px}#intro.rw-intro-v2 .rw-intro-identity img{width:51px;height:51px}#intro.rw-intro-v2 .rw-intro-hero{height:158px}#intro.rw-intro-v2 .rw-intro-crew{padding:6px 0}#intro.rw-intro-v2 .rw-intro-step{min-height:24px}#intro.rw-intro-v2 .rw-intro-enter{height:44px;min-height:44px}}
 @media(prefers-reduced-motion:reduce){#intro.rw-intro-v2 .rw-intro-step.active .rw-intro-meter::after{animation-duration:2s}#intro.rw-intro-v2 .rw-intro-enter:not(:disabled)::after{animation-duration:4.4s}}
 
-#intro.rw-intro-v2 .rw-intro-metric.unavailable .rw-intro-metric-value{font-size:clamp(11px,3.2vw,14px);color:#80b3c4;letter-spacing:.02em}
-#intro.rw-intro-v2 .rw-intro-metric.pending .rw-intro-metric-bar::after{width:42%;background:#8ad8ef;animation:rwTwinMetricPending 1.7s ease-in-out infinite}
+#intro.rw-intro-v2 .rw-intro-metric.unavailable .rw-intro-metric-value{color:#80a1b0;letter-spacing:.02em}
+#intro.rw-intro-v2 .rw-intro-metric.pending .rw-intro-metric-bar::after{width:0;animation:none}
 #intro.rw-intro-v2 .rw-intro-metric.failed .rw-intro-metric-value{color:#ffac90}
-@keyframes rwTwinMetricPending{0%{transform:translateX(-105%);opacity:.45}50%{opacity:1}100%{transform:translateX(242%);opacity:.45}}
+
 /* Fit the intro within the mobile visual viewport, reserving the existing authentication footer. */
 @media(max-width:640px) and (min-height:460px){
  #intro.rw-intro-v2{--rw-auth-footer:0px;box-sizing:border-box!important;min-height:0!important;height:calc(100vh - var(--rw-auth-footer))!important;height:calc(100dvh - var(--rw-auth-footer))!important;padding:max(6px,env(safe-area-inset-top)) max(7px,env(safe-area-inset-right)) 6px max(7px,env(safe-area-inset-left))!important;overflow:hidden!important}
@@ -6404,7 +6363,7 @@ function initRiverWatchIntro() {
  #intro.rw-intro-v2 .rw-intro-crew{padding:4px 0}
  #intro.rw-intro-v2 .rw-intro-step{min-height:19px}
 }
-@media(prefers-reduced-motion:reduce){#intro.rw-intro-v2 .rw-intro-metric.pending .rw-intro-metric-bar::after{animation-duration:3s}}
+
 
 `;
     document.head.append(css);
@@ -6415,8 +6374,8 @@ function initRiverWatchIntro() {
     let width=1,height=1,heroY=1,heroH=1,raf=0,last=null,t=0;
     const twin=rwCreateIntroTwinModel(),monitor=intro.querySelector("#bootMonitor");
     const steps=["bootStepInit","bootStepCore","bootStepLogbook","bootStepReady"].map(id=>document.getElementById(id));
-    const metricNodes=Array.from(intro.querySelectorAll(".rw-intro-metric")),animateMetrics=rwCreateIntroMetricAnimator();
-    let stageSignature="",stageStart=0;
+    const metricNodes=Array.from(intro.querySelectorAll(".rw-intro-metric"));
+    let stageSignature="",stageStart=0,metricSignature="";
     function draw(){
         const signature=(monitor?.dataset?.state||"")+steps.map(el=>el?.className||"").join("|");
         if(signature!==stageSignature){stageSignature=signature;stageStart=t;}
@@ -6424,7 +6383,12 @@ function initRiverWatchIntro() {
         rwDrawIntroTwin(ctx,twin,width,height,heroY,heroH,t,stage,language);
         const ready=stage.ready===true&&riverwatchBootReady&&document.body.dataset.rwLocked!=="true"&&window.RWSecure?.isActive();
         const calc=ready&&typeof riverwatch!=="undefined"?riverwatch.calc:null;
-        rwPaintIntroMetrics(metricNodes,animateMetrics(rwIntroMetricsSnapshot(calc,ready),t),language,stage);
+        const values=rwIntroMetricsSnapshot(calc,ready);
+        const nextMetricSignature=JSON.stringify([language,!!ready,!!stage.failed,values]);
+        if(nextMetricSignature!==metricSignature){
+            metricSignature=nextMetricSignature;
+            rwPaintIntroMetrics(metricNodes,values,language,stage,ready);
+        }
     }
     function size(){
         const box=shell.getBoundingClientRect(),radar=hero.getBoundingClientRect();
