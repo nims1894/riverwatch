@@ -6120,7 +6120,7 @@ function rwFogNoise(x,y,seed){
     const n=(a,b)=>grid[(b&63)*64+(a&63)];
     return rwVMix(rwVMix(n(ix,iy),n(ix+1,iy),u),rwVMix(n(ix,iy+1),n(ix+1,iy+1),u),v);
 }
-function rwFogPaint(ctx,buffer,w,h,t,weather){
+function rwFogPaint(ctx,buffer,w,h,t,weather,aerial=0){
     const {canvas,ctx:mask,fw,fh}=buffer,img=mask.getImageData(0,0,fw,fh),dd=img.data;
     const alphaCopy=new Uint8Array(fw*fh);for(let i=0;i<alphaCopy.length;i++)alphaCopy[i]=dd[i*4];
     const drift=t*(weather==="WIND"||weather==="STORM"?.23:.13);
@@ -6130,7 +6130,7 @@ function rwFogPaint(ctx,buffer,w,h,t,weather){
         const n=rwFogNoise(u*3.2-drift,v*7.2+t*.035,21)*.57+rwFogNoise(u*8.0-drift*.75,v*13.5-t*.05,3)*.30+rwFogNoise(u*23-drift*1.8,v*19,47)*.13;
         const cloud=rwVClamp((n-.29)*1.7);
         dd[i]=Math.round(10+cloud*33);dd[i+1]=Math.round(24+cloud*44);dd[i+2]=Math.round(35+cloud*55);
-        dd[i+3]=Math.round(255*rwVClamp(m*(.78+cloud*.20)));
+        dd[i+3]=Math.round(255*rwVClamp(m*(.78+cloud*.20)*(1-.32*aerial)));
     }
     mask.setTransform(1,0,0,1,0,0);mask.putImageData(img,0,0);ctx.save();ctx.imageSmoothingEnabled=true;ctx.drawImage(canvas,0,0,w,h);ctx.restore();
 }
@@ -6201,15 +6201,15 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     }
     const knownAt=(x,y,z)=>survey.range(x,y,z);
     const weatherVisibility=1-.27*level("FOG")-.15*level("STORM")-.08*level("SNOW");
-    const elevated=rwVClamp((camera.origin[1]-8)/55),nearSight=(25+elevated*20)*weatherVisibility,farSight=(76+elevated*49)*weatherVisibility;
+    const elevated=rwVClamp((camera.origin[1]-8)/55),aerial=rwVSmooth((camera.origin[1]-22)/40),nearSight=(25+elevated*20)*weatherVisibility,farSight=(76+elevated*49)*weatherVisibility;
     function opticalAt(x,y,z){
         const d=Math.hypot(x-pose.x,z-pose.z,Math.max(0,y)*.45);
         const live=1-rwVSmooth((d-nearSight)/(farSight-nearSight));
         // The route already navigated retains its optical clearance as the camera moves.
         const visited=z>=-145?(1-rwVSmooth((Math.hypot(x-rwVoyageCourse(Math.min(z,pose.z)),Math.max(0,y)*.65)-16)/30))*(1-rwVSmooth((z-pose.z+3)/12)):0;
-        return Math.max(live,visited);
+        return Math.max(live,visited,aerial*.64*weatherVisibility);
     }
-    const fogClear=(known,optical,reveal=0)=>1-(1-.96*rwVSmooth(known/.82))*(1-.78*optical)*(1-.82*reveal);
+    const fogClear=(known,optical,reveal=0)=>1-(1-.96*rwVSmooth(known/.82))*(1-.78*optical)*(1-.82*reveal)*(1-.52*aerial);
     // Screen-space shape batches are backed by world-space projected strokes.
     function flowBatch(items,colors){
         for(let k=0;k<colors.length;k++){ctx.beginPath();for(const item of items){
@@ -6380,7 +6380,7 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     }
     flowBatch(wake,[["#82cbd93d",.58],["#a1e9eb78",.77],["#d2f7f5b7",1.12]]);
     // The fog mask is depth-ordered with terrain and water, and the noise drifts over all unsurveyed surfaces.
-    rwFogPaint(ctx,fogBuffer,w,h,t,weather.kind);
+    rwFogPaint(ctx,fogBuffer,w,h,t,weather.kind,aerial);
     // Hull mesh, original Koru geometry, opaque enough to read against terrain; the lines maintain CAD identity.
     const roll=.075*Math.sin(t*2.1)+.04*Math.sin(t*3.8)+wind*.06*Math.sin(t*2.4),bob=.14*Math.sin(t*2.7)+.05*Math.sin(t*4.6),pitch=.045*Math.sin(t*2.25);
     function world([x,y,z]){const px=x*Math.cos(pitch)-y*Math.sin(pitch),py=x*Math.sin(pitch)+y*Math.cos(pitch),yy=py*Math.cos(roll)-z*Math.sin(roll),zz=py*Math.sin(roll)+z*Math.cos(roll);return [pose.x+pose.s*px+pose.c*zz,yy+.30+bob,pose.z+pose.c*px-pose.s*zz];}
