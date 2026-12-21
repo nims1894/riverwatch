@@ -5529,11 +5529,37 @@ function rwCreateHudTrendFlow(random=Math.random) {
 }
 // Decorative relative traffic only; no AIS, actual vessels or market-data meaning.
 // Physical positions advance along straight chords; displayed echoes are sample-and-hold.
+// Crossings use the exact visible ring radii, including a split at the cycle end.
+// The instantaneous reset from the outer ring to the inner ring is not a sweep.
+function rwHudPulseHit(before,after,start,end) {
+    if(!(end>start))return null;
+    const delta=end-start,inner=.23,span=.51;
+    const test=(lo,hi,r0,r1)=>{
+        const difference=f=>Math.hypot(before.x+(after.x-before.x)*f,before.y+(after.y-before.y)*f)
+            -(r0+(r1-r0)*(f-lo)/(hi-lo));
+        const d0=difference(lo),d1=difference(hi);
+        if(!((d0>0&&d1<=0)||(d0<0&&d1>=0)))return null;
+        let left=lo,right=hi;
+        for(let n=0;n<12;n++){
+            const mid=(left+right)/2;
+            if((difference(mid)>0)===(d0>0))left=mid;else right=mid;
+        }
+        return (left+right)/2;
+    };
+    let cursor=start;
+    while(cursor<end){
+        const cycle=Math.floor(cursor),boundary=cycle+1,stop=Math.min(end,boundary);
+        const hit=test((cursor-start)/delta,(stop-start)/delta,inner+span*(cursor-cycle),inner+span*(stop-cycle));
+        if(hit!==null)return hit;
+        cursor=stop;
+    }
+    return null;
+}
 function rwCreateHudRadarTraffic(random=Math.random) {
     const tau=Math.PI*2,edge=.94;
     const mod=a=>((a%tau)+tau)%tau;
     const signed=a=>mod(a+Math.PI)-Math.PI;
-    let tracks=[],nextId=0,lastTime=null,lastScan=null,sweep=0;
+    let tracks=[],nextId=0,lastTime=null,lastScan=null,lastPulse=null,sweep=0;
     const position=p=>({x:p.vx*p.distance-p.vy*p.offset,y:p.vy*p.distance+p.vx*p.offset});
     function spawn(drift,initial=false) {
         const heading=random()*tau,vx=Math.cos(heading),vy=Math.sin(heading);
@@ -5542,10 +5568,11 @@ function rwCreateHudRadarTraffic(random=Math.random) {
         return {id:++nextId,vx,vy,offset,half,distance:initial?(random()*2-1)*half:-half,
             speed:(.09+.035*drift)*(.8+random()*.4),echo:null};
     }
-    return function(count,time,scan,drift) {
+    return function(count,time,scan,drift,pulseTravel) {
         const initial=lastTime===null,dt=initial?0:Math.max(0,time-lastTime);
         const advance=initial||dt===0?0:mod(scan-lastScan);
-        const oldSweep=sweep;sweep+=advance;lastTime=time;lastScan=scan;
+        const previousPulse=lastPulse;
+        const oldSweep=sweep;sweep+=advance;lastTime=time;lastScan=scan;lastPulse=pulseTravel;
         const previousScan=scan-advance;
         tracks=tracks.filter(p=>{
             const before=position(p);
@@ -5555,11 +5582,18 @@ function rwCreateHudRadarTraffic(random=Math.random) {
                 const after=position(p),a0=Math.atan2(before.y,before.x),a1=Math.atan2(after.y,after.x);
                 const phase=mod(previousScan-a0),relative=advance-signed(a1-a0);
                 // Compare relative angular motion so targets moving across the beam are detected too.
-                const boundary=relative>0?tau:0;
+                const boundary=relative>0?tau:0,hits=[];
                 if((relative>0&&phase+relative>=tau)||(relative<0&&phase+relative<=0)){
-                    const fraction=(boundary-phase)/relative;
+                    hits.push((boundary-phase)/relative);
+                }
+                const pulseHit=rwHudPulseHit(before,after,previousPulse,pulseTravel);
+                if(pulseHit!==null)hits.push(pulseHit);
+                // Both sensors share a per-target 300 ms refractory interval.
+                for(const fraction of hits.sort((a,b)=>a-b)){
+                    const hitTime=time-dt+dt*fraction;
+                    if(hitTime-(p.echo?.time??-Infinity)<.3)continue;
                     const x=before.x+(after.x-before.x)*fraction,y=before.y+(after.y-before.y)*fraction;
-                    p.echo={x,y,at:oldSweep+advance*fraction};
+                    p.echo={x,y,at:oldSweep+advance*fraction,time:hitTime};
                 }
             }
             return true;
@@ -5649,7 +5683,7 @@ function initRiverWatchHud() {
     document.head.append(style);
     const canvas=header.querySelector("canvas"), c=canvas.getContext("2d");
     if(!c)return;
-    let raf=0,last=null,t=0,state="CALM",trend="STABLE",trendTravel=0,width=1,height=1,radarAngle=-Math.PI/2;
+    let raf=0,last=null,t=0,state="CALM",trend="STABLE",trendTravel=0,pulseTravel=0,width=1,height=1,radarAngle=-Math.PI/2;
     const radarTraffic=rwCreateHudRadarTraffic(),trendFlow=rwCreateHudTrendFlow();
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     function size() {
@@ -5778,7 +5812,7 @@ function initRiverWatchHud() {
         }
         c.globalAlpha=.8;line(X,Y,X+Math.cos(scan)*R*.94,Y+Math.sin(scan)*R*.94,co,Math.max(.85,1.1*q));
         // Blips enter and leave the circular radar on independent straight courses.
-        const traffic=radarTraffic(s.radarCount,t,scan,s.radarDrift);
+        const traffic=radarTraffic(s.radarCount,t,scan,s.radarDrift,pulseTravel);
         for(const p of traffic){
             const x=X+p.x*R,y=Y+p.y*R;
             const dot=Math.max(1.15,1.75*q)+p.glow*Math.max(.45,1.05*q);
@@ -5789,7 +5823,7 @@ function initRiverWatchHud() {
             c.beginPath();c.arc(x,y,dot,0,Math.PI*2);c.fill();c.restore();
         }
         c.restore();
-        const pulse=(t*(.43+s.speed*.18))%1;
+        const pulse=pulseTravel%1;
         c.save();c.globalAlpha=.62*(1-pulse);circle(X,Y,R*(.23+pulse*.51),"#62dfff",.75);c.restore();
         const sway=rwHudHeadingSway(state,t);
         const bob=q*(.3+2.6*s.rough)*Math.sin(t*(.95+s.speed*.23));
@@ -5816,6 +5850,7 @@ function initRiverWatchHud() {
             t+=dt;
             const s=rwHudStates[state];
             radarAngle=(radarAngle+dt*s.radarRpm*Math.PI/30)%(Math.PI*2);
+            pulseTravel+=dt*(.43+s.speed*.18);
             trendTravel+=dt*rwHudTrends[trend].speed;
             last=now;draw();
         }
