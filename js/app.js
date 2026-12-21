@@ -5995,24 +5995,27 @@ function rwVoyageSurface(x,z){
     return d>0?rwVoyageHeight(z,side,d):0;
 }
 function rwVoyagePose(t){
-    const z=15+t*1.30,x=rwVoyageRiver(z),heading=Math.atan2(rwVoyageRiver(z+.15)-rwVoyageRiver(z-.15),.30);
+    const z=15+t*1.95,x=rwVoyageRiver(z),heading=Math.atan2(rwVoyageRiver(z+.15)-rwVoyageRiver(z-.15),.30);
     return {x,z,heading,s:Math.sin(heading),c:Math.cos(heading)};
 }
 function rwVoyageCamera(t,w,h,pose){
-    const phase=rwVWrap(t,24),keys=[
-        [0,23,42,-38,20],[3,16,38,-35,19],[5,11,21,-23,10],
-        [8,7,14,-17,6],[10,5.5,7.1,-10.0,.55],[14,7.2,7.8,-10.4,.6],
-        [17,-2,10,-16,9],[20,-7,12,-20,12],[24,23,42,-38,20]
+    const phase=rwVWrap(t,18),keys=[
+        // position: time, starboard offset, elevation, aft offset, look-ahead, focal multiplier
+        [0,26,68,-76,39,.82],[2.5,16,62,-70,36,.82],
+        [3.7,10,19,-26,10,1.02],[6.2,12,16,-22,8,1.08],
+        [7.4,5.2,3.7,-7.9,.55,1.15],[11.1,6.3,4.6,-8.0,.8,1.15],
+        [12.4,7.6,7.0,-14,7,1.08],[15.9,4.4,9,-19,10,1.02],
+        [18,26,68,-76,39,.82]
     ];
     let idx=0;while(idx<keys.length-2&&phase>keys[idx+1][0])idx++;
     const a=keys[idx],b=keys[idx+1],p=rwVSmooth((phase-a[0])/(b[0]-a[0]));
-    const [side,elev,behind,ahead]=a.slice(1).map((v,i)=>rwVMix(v,b[i+1],p));
+    const [side,elev,behind,ahead,lens]=a.slice(1).map((v,i)=>rwVMix(v,b[i+1],p));
     const origin=[pose.x+side*pose.c+behind*pose.s,elev,pose.z-side*pose.s+behind*pose.c];
     const target=[pose.x+ahead*pose.s,.25,pose.z+ahead*pose.c];
     const norm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)};
     const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
     const forward=norm(target.map((v,i)=>v-origin[i])),right=norm(cross([0,1,0],forward)),up=cross(forward,right);
-    const focal=Math.min(h*1.13,w*1.50),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    const focal=Math.min(h*lens,w*lens*1.38),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
     const viewCache=new WeakMap();function view(v){let r=viewCache.get(v);if(r)return r;const x=v[0]-origin[0],y=v[1]-origin[1],z=v[2]-origin[2];r=[x*right[0]+y*right[1]+z*right[2],x*up[0]+y*up[1]+z*up[2],x*forward[0]+y*forward[1]+z*forward[2]];viewCache.set(v,r);return r;}
     function project(v){return {x:w*.5+v[0]*focal/v[2],y:h*.49-v[1]*focal/v[2],d:v[2]};}
     function clip(vs,closed){
@@ -6032,23 +6035,23 @@ function rwVoyageCamera(t,w,h,pose){
         }
         return out.map(project);
     }
-    return {origin,view,project,clip,phase,ar:rwVSmooth((phase-7.8)/2.3)*(1-rwVSmooth((phase-15.5)/2.5)),scene:phase<5?0:phase<10?1:phase<17?2:3};
+    return {origin,view,project,clip,phase,ar:rwVSmooth((phase-6.9)/1.25)*(1-rwVSmooth((phase-11.6)/1.35)),scene:phase<3.1?0:phase<6.8?1:phase<11.8?2:3};
 }
 function rwCreateVoyageWeather(){
     const kinds=["CLEAR","CLOUD","RAIN","WIND","SNOW","STORM","FOG"];
-    let current=kinds[Math.floor(Math.random()*kinds.length)],last=current,nextChange=13+Math.random()*9,changed=-9,lightning=-100;
+    let current=kinds[Math.floor(Math.random()*kinds.length)],last=current,nextChange=3.5+Math.random()*2.5,changed=-9,lightning=-100;
     return t=>{
-        if(t>=nextChange){last=current;const pick=kinds.filter(k=>k!==current);current=pick[Math.floor(Math.random()*pick.length)];changed=t;nextChange=t+15+Math.random()*12;}
-        const fade=rwVSmooth((t-changed)/3.2);
-        if(current==="STORM"&&t-lightning>8&&Math.random()<.008)lightning=t;
-        return {kind:current,last,fade,flash:current==="STORM"?Math.max(0,1-(t-lightning)/.9):0};
+        if(t>=nextChange){last=current;const pick=kinds.filter(k=>k!==current);current=pick[Math.floor(Math.random()*pick.length)];changed=t;nextChange=t+5+Math.random()*3;}
+        const fade=rwVSmooth((t-changed)/1.3);
+        if(current==="STORM"&&t-lightning>2.8&&Math.random()<.09)lightning=t;
+        return {kind:current,last,fade,flash:current==="STORM"?Math.max(0,1-(t-lightning)/.65):0};
     };
 }
 // Cache static terrain geometry and true elevation contours; only the camera and effects change per frame.
 let rwVoyageTerrainCache=null;
 function rwVoyageTerrain(zs){
     const id=zs[0]+":"+zs.length;if(rwVoyageTerrainCache?.id===id)return rwVoyageTerrainCache.list;
-    const ds=[0,1.1,2.6,4.6,7.3,10.8,15.4,21.2,28.7,38.5,52,70],levels=Array.from({length:22},(_,i)=>(i+1)*.88),list=[];
+    const ds=[0,1.3,3,5.5,9,14,20,29,41,57,78,110],levels=Array.from({length:17},(_,i)=>(i+1)*1.03),list=[];
     function vertex(z,side,d){return [rwVoyageBank(z,side)+side*d,rwVoyageHeight(z,side,d),z];}
     function tri(v){
         const center=[(v[0][0]+v[1][0]+v[2][0])/3,(v[0][1]+v[1][1]+v[2][1])/3,(v[0][2]+v[1][2]+v[2][2])/3];
@@ -6057,7 +6060,7 @@ function rwVoyageTerrain(zs){
         for(let k=0;k<levels.length;k++){
             const y=levels[k];if(y<=lo||y>=hi)continue;const xy=[];
             for(let j=0;j<3;j++){const a=v[j],b=v[(j+1)%3];if((a[1]<=y&&b[1]>y)||(b[1]<=y&&a[1]>y)){const r=(y-a[1])/(b[1]-a[1]);xy.push(a.map((v,i)=>rwVMix(v,b[i],r)));}}
-            if(xy.length===2)contours.push({a:xy[0],b:xy[1],amber:k===6||k===12||k===18});
+            if(xy.length===2)contours.push({a:xy[0],b:xy[1],amber:k===5||k===10||k===15});
         }
         list.push({v,center,light,contours});
     }
@@ -6073,12 +6076,22 @@ function rwVoyageTerrain(zs){
 function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     if(w<2||h<2)return;
     const pose=rwVoyagePose(t),camera=rwVoyageCamera(t,w,h,pose),{phase,ar,scene}=camera;
-    const q=rwVClamp(w/390,.72,1.35),z0=Math.floor((Math.min(camera.origin[2],pose.z)-15)/3.8)*3.8,z1=pose.z+170;
+    const q=rwVClamp(w/390,.72,1.35),step=5.8,z0=Math.floor((Math.min(camera.origin[2],pose.z)-15)/(step*2))*step*2,z1=Math.ceil((pose.z+155+Math.max(0,camera.origin[1]-10)*1.25)/(step*4))*step*4;
     const level=(kind)=>((weather.kind===kind?weather.fade:0)+(weather.last===kind?1-weather.fade:0));
     const clouds=level("CLOUD")+.65*level("STORM")+.45*level("FOG"),fog=level("FOG")*.38+level("STORM")*.12+level("SNOW")*.06;
     const sky=ctx.createLinearGradient(0,0,0,h);sky.addColorStop(0,"#0c232f");sky.addColorStop(.43,"#0b1c2a");sky.addColorStop(1,"#06121d");ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
     const horizon=ctx.createRadialGradient(w*.58,h*.13,0,w*.58,h*.13,Math.max(w,h)*.65);
     horizon.addColorStop(0,"#48788938");horizon.addColorStop(1,"#06202c00");ctx.fillStyle=horizon;ctx.fillRect(0,0,w,h);
+    const haze=rwVClamp((camera.origin[1]-9)/45);
+    for(let layer=0;layer<3;layer++){
+        ctx.beginPath();ctx.moveTo(0,h*.33);
+        for(let i=0;i<=36;i++){
+            const u=i/36,x=u*w,phase=t*.022+layer*3.1;
+            const y=h*(.085+layer*.034+.032*Math.sin(u*15+phase)+.023*Math.sin(u*39+phase*2)+.015*Math.sin(u*71-layer));
+            ctx.lineTo(x,y);
+        }
+        ctx.lineTo(w,h*.33);ctx.closePath();ctx.fillStyle="rgba(20,57,73,"+(.22+haze*.13)+")";ctx.fill();ctx.strokeStyle="rgba(66,125,145,"+(.15+haze*.12)+")";ctx.lineWidth=.65*q;ctx.stroke();
+    }
     const visible=p=>{if(p.length<2)return false;let l=Infinity,r=-Infinity,u=Infinity,b=-Infinity;for(const v of p){l=Math.min(l,v.x);r=Math.max(r,v.x);u=Math.min(u,v.y);b=Math.max(b,v.y);}return r>=-3&&l<=w+3&&b>=-3&&u<=h+3;};
     const draw=(p,stroke,width=1,fill=null,closed=false)=>{
         if(p.length<2||!visible(p))return;ctx.beginPath();ctx.moveTo(p[0].x,p[0].y);
@@ -6094,7 +6107,7 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     };
     const point=(a)=>{const v=camera.view(a);return v[2]>.65?camera.project(v):null};
     const terrain=[],water=[],zs=[];
-    for(let z=z0;z<=z1;z+=3.8)zs.push(z);
+    for(let z=z0;z<=z1;z+=step)zs.push(z);
     // World-space river surface. The lines and wake flow in world coordinates.
     for(let i=0;i<zs.length-1;i++){
         const z=zs[i],n=zs[i+1];
@@ -6109,7 +6122,7 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     }
     for(const z of zs){const a=rwVoyageBank(z,-1),b=rwVoyageBank(z,1);segment([a,.02,z],[b,.02,z],"#2a617945",.53*q);}
     // Broad terrain composed of solid depth-shaded triangles, with contour segments on the same surfaces.
-    const sweepZ=pose.z-18+phase*20;
+    const sweepZ=pose.z-18+phase*38;
     const pulseAge=rwVWrap(t,3.2),pulseOrigin=rwVoyagePose(Math.max(0,t-pulseAge)),pulseR=.9+pulseAge*6.8;
     for(const m of rwVoyageTerrain(zs)){
         const pts=camera.clip(m.v,true);if(pts.length<3||!visible(pts))continue;
@@ -6121,23 +6134,52 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     terrain.sort((a,b)=>b.d-a.d);
     for(const o of terrain){
         const f=rwVClamp((o.d-15)/145),l=o.light,near=1-f,g=o.glow;
-        const fill="rgb("+Math.round(7+l*14+g*13)+","+Math.round(18+l*25+g*12)+","+Math.round(27+l*32+g*2)+")";
-        draw(o.pts,"rgba(57,137,164,"+(.10+.18*near)+")",.52*q,fill,true);
+        const fill="rgb("+Math.round(5+l*10+g*13)+","+Math.round(15+l*28+g*12)+","+Math.round(25+l*40+g*2)+")";
+        draw(o.pts,"rgba(57,137,164,"+(.20+.22*near)+")",.62*q,fill,true);
         for(const c of o.contours){
+            if(o.d>115&&!c.amber&&c.a[1]%2.06>1.05)continue;
             const amber=g>.15||c.amber;
-            segment(c.a,c.b,amber?"rgba(232,176,87,"+(.25+near*.33+g*.32)+")":"rgba(80,190,210,"+(.24+near*.36)+")",amber?1.0*q:.76*q);
+            segment(c.a,c.b,amber?"rgba(232,176,87,"+(.48+near*.30+g*.16)+")":"rgba(80,190,210,"+(.36+near*.36)+")",amber?1.0*q:.76*q);
         }
     }
     // Shoreline boundary and route spine, restrained but readable in the aerial scene.
     for(const side of [-1,1])curve(zs.map(z=>[rwVoyageBank(z,side),.045,z]),"#64d3df8c",.98*q);
-    const rp=[];for(let z=pose.z+3.4;z<pose.z+126;z+=1.15)rp.push([rwVoyageRiver(z),.08,z]);
-    curve(rp,"#31859665",.95*q);ctx.save();ctx.shadowColor="#36c9e5";ctx.shadowBlur=4*q;const active=scene===0?Math.round(rwVMix(rp.length*.27,rp.length,rwVSmooth(phase/3.8))):rp.length;curve(rp.slice(0,active),"#44d8eaad",1.65*q);ctx.restore();
-    // Water vectors drift continuously with the vessel and weather.
+    const rp=[];for(let z=pose.z+3.4;z<pose.z+210;z+=1.15)rp.push([rwVoyageRiver(z),.08,z]);
+    curve(rp,"#31859665",.95*q);ctx.save();ctx.shadowColor="#36c9e5";ctx.shadowBlur=2.5*q;const active=scene===0?Math.round(rwVMix(rp.length*.27,rp.length,rwVSmooth(phase/2.5))):rp.length;curve(rp.slice(0,active),"#44d8eaad",1.65*q);ctx.restore();
+    // Powerful downstream current: streaks, cross-wave crests, and bank-side whirlpools.
+    // These are effects in the fictional river, not investment or real weather data.
     const wind=level("WIND")+.65*level("STORM");
-    for(let j=0;j<68;j++){
-        const z=pose.z-34+rwVWrap(j*7.19-t*(.9+wind*.8),120),x=rwVoyageRiver(z)+((j*.61803398875)%1-.5)*rwVoyageWidth(z)*1.75;
-        const len=.38+(j%5)*.22,side=wind*.27*Math.sin(j);
-        segment([x,.037,z],[x+side,.037,z+len],"rgba(111,209,222,"+(.12+wind*.10)+")",.66*q);
+    for(let j=0;j<135;j++){
+        const z=pose.z-43+rwVWrap(j*7.19-t*(5.9+wind*2.8),175),fraction=(j*.61803398875)%1;
+        const x=rwVoyageRiver(z)+(fraction-.5)*rwVoyageWidth(z)*1.67;
+        const len=1.15+(j%5)*.55,side=.22*Math.sin(j+t*2)+wind*.32*Math.sin(j);
+        const a=[x,.045,z],b=[x+side,.045,z+len];
+        segment(a,b,"rgba(128,221,231,"+(.34+.22*(j%3)/2+wind*.15)+")",(j%5===0?1.55:.85)*q);
+    }
+    // Flow crests cross the channel obliquely; moving phase travels downstream.
+    for(let j=0;j<36;j++){
+        const z=pose.z-18+rwVWrap(j*4.81-t*6.1,118),width=rwVoyageWidth(z),part=(j*.618)%1,side=part<.5?-1:1;
+        const pts=[];for(let k=0;k<9;k++){const u=k/8,d=side*width*(.26+.58*u);
+            pts.push([rwVoyageRiver(z)+d,.075,z+(u-.5)*1.35+.24*Math.sin(u*8+t*3+j)]);}
+        curve(pts,"rgba(151,229,235,"+(.42+.18*Math.sin(j*1.9+t*3)+wind*.12)+")",1.15*q);
+    }
+    // Spatially fixed eddies form near alternating banks, and spiral downstream around the centers.
+    const cell=Math.floor((pose.z-35)/22);
+    for(let i=0;i<9;i++){
+        const n=cell+i,z=n*22+8.6,side=n%2===0?1:-1,center=rwVoyageRiver(z)+side*rwVoyageWidth(z)*.55;
+        const pc=point([center,0,z]);if(!pc||pc.x<-70||pc.x>w+70||pc.y<-70||pc.y>h+70)continue;
+        for(let k=0;k<3;k++){
+            const pts=[];for(let j=0;j<27;j++){
+                const u=j/26,a=u*RW_VOYAGE_TAU*1.05+side*t*1.9+k*RW_VOYAGE_TAU/3,r=.16+u*(2.10+wind*.18);
+                pts.push([center+Math.cos(a)*r,.095,z+Math.sin(a)*r*1.40]);}
+            curve(pts,"rgba(132,226,235,"+(.55-k*.09)+")",(k===0?1.7:1.0)*q);
+        }
+        // Short foam fragments circulate along the outer rim.
+        for(let j=0;j<5;j++){
+            const a=side*t*1.7+j*RW_VOYAGE_TAU/5+n,rad=2.0,pts=[];
+            for(let k=0;k<4;k++){const b=a+k*.13;pts.push([center+Math.cos(b)*rad,.11,z+Math.sin(b)*rad*1.38]);}
+            curve(pts,"#c7f7f4d0",1.7*q);
+        }
     }
     // AR radar in the world plane, relative ticks rotate with the vessel heading.
     function circle(cx,cz,r,y=.065){return Array.from({length:81},(_,i)=>{const a=i*RW_VOYAGE_TAU/80;return [cx+Math.sin(a)*r,y,cz+Math.cos(a)*r,];});}
@@ -6151,7 +6193,7 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
         // North/east/south/west are absolute bearings; the zero/heading arrow follows the chosen course.
         for(const [name,a] of [["N",0],["E",Math.PI/2],["S",Math.PI],["W",Math.PI*1.5]]){
             const p=point([pose.x+Math.sin(a)*5.72,.15,pose.z+Math.cos(a)*5.72]);
-            if(p){ctx.font="700 "+Math.round(10*q)+"px system-ui";ctx.textAlign="center";ctx.fillStyle="#bcecf0";ctx.fillText(name,p.x,p.y);}
+            if(p){ctx.font="700 "+Math.round(10*q)+"px system-ui";ctx.textAlign="center";ctx.fillStyle="#bcecf0";ctx.fillText(name,rwVClamp(p.x,12*q,w-12*q),rwVClamp(p.y,42*q,h-24*q));}
         }
         const f=[pose.x+pose.s*5.48,.08,pose.z+pose.c*5.48];
         segment([pose.x+pose.s*3.4,.08,pose.z+pose.c*3.4],f,"#6df5eb",1.6*q);
@@ -6171,14 +6213,20 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     }
     // Wake generated behind the moving vessel, tied to the actual tangent and past positions.
     for(const side of [-1,1])for(let k=0;k<4;k++){
-        const wake=[];for(let j=0;j<29;j++){const d=j*.43+.12,pp=rwVoyagePose(Math.max(0,t-d*.48));const offset=side*(.68+d*(.30+k*.055)+.08*Math.sin(d*3-t*1.9+k));
+        const wake=[];for(let j=0;j<29;j++){const d=j*.43+.12,pp=rwVoyagePose(Math.max(0,t-d*.48));const offset=side*(.68+d*(.37+k*.072)+.18*Math.sin(d*4-t*3.1+k));
             const zz=pp.z-pp.c*(2.8+d*.45),xx=pp.x-pp.s*(2.8+d*.45);
             wake.push([xx+pp.c*offset,.05,zz-pp.s*offset]);}
-        curve(wake,"rgba(124,226,235,"+(.29-k*.048)+")",(k===0?1.45:.75)*q);
+        curve(wake,"rgba(124,226,235,"+(.78-k*.11)+")",(k===0?2.15:1.20)*q);
+    }
+    for(const side of [-1,1])for(let j=0;j<24;j++){
+        const age=rwVWrap(t*2.2+j*.618,1),spread=.45+age*2.5,fore=2.5-age*4.6;
+        const xx=pose.x+pose.s*fore+pose.c*side*spread,zz=pose.z+pose.c*fore-pose.s*side*spread;
+        const end=[xx+pose.c*side*.28-pose.s*.40,.06+Math.sin(age*Math.PI)*.16,zz-pose.s*side*.28-pose.c*.40];
+        segment([xx,.09+Math.sin(age*Math.PI)*(.17+wind*.1),zz],end,"rgba(195,246,248,"+(.55*(1-age)+.1)+")",(1.0+(j%3)*.3)*q);
     }
     // Hull mesh, original Koru geometry, opaque enough to read against terrain; the lines maintain CAD identity.
-    const roll=.015*Math.sin(t*.75)+wind*.045*Math.sin(t*2.0),bob=.055*Math.sin(t*1.2);
-    function world([x,y,z]){const yy=y*Math.cos(roll)-z*Math.sin(roll),zz=y*Math.sin(roll)+z*Math.cos(roll);return [pose.x+pose.s*x+pose.c*zz,yy+.30+bob,pose.z+pose.c*x-pose.s*zz];}
+    const roll=.075*Math.sin(t*2.1)+.04*Math.sin(t*3.8)+wind*.06*Math.sin(t*2.4),bob=.14*Math.sin(t*2.7)+.05*Math.sin(t*4.6),pitch=.045*Math.sin(t*2.25);
+    function world([x,y,z]){const px=x*Math.cos(pitch)-y*Math.sin(pitch),py=x*Math.sin(pitch)+y*Math.cos(pitch),yy=py*Math.cos(roll)-z*Math.sin(roll),zz=py*Math.sin(roll)+z*Math.cos(roll);return [pose.x+pose.s*px+pose.c*zz,yy+.30+bob,pose.z+pose.c*px-pose.s*zz];}
     const faces=model.faces.map(f=>{const pts=camera.clip(f.p.map(world),true);return {pts,kind:f.kind,d:pts.reduce((a,b)=>a+b.d,0)/(pts.length||1)};}).filter(f=>f.pts.length>=3).sort((a,b)=>b.d-a.d);
     for(const f of faces)draw(f.pts,"#70b5c45c",.55*q,f.kind==="hull"?"#153e50e8":f.kind==="bridge"?"#183d4be9":"#255567ee",true);
     const e=model.edges.map(v=>({pts:camera.clip([world(v.a),world(v.b)],false),major:v.major})).filter(v=>v.pts.length===2);
@@ -6196,19 +6244,19 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     if(clouds>.02){
         for(let i=0;i<5;i++){
             const cx=w*(rwVWrap(i*.277+t*.008,1.4)-.2),cy=h*(.11+i*.055),rx=w*(.13+(i%3)*.055);
-            const g=ctx.createRadialGradient(cx,cy,0,cx,cy,rx);g.addColorStop(0,"rgba(108,153,169,"+clouds*.095+")");g.addColorStop(1,"#7299a900");ctx.fillStyle=g;ctx.fillRect(cx-rx,cy-rx,rx*2,rx*2);
+            const g=ctx.createRadialGradient(cx,cy,0,cx,cy,rx);g.addColorStop(0,"rgba(108,153,169,"+clouds*.20+")");g.addColorStop(1,"#7299a900");ctx.fillStyle=g;ctx.fillRect(cx-rx,cy-rx,rx*2,rx*2);
         }
     }
     if(fog>.01){const g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,"rgba(86,132,145,"+fog+")");g.addColorStop(.62,"rgba(64,106,122,"+fog*.20+")");g.addColorStop(1,"#345e7400");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);}
     const rain=level("RAIN")+level("STORM"),snow=level("SNOW");
-    for(let i=0;i<42;i++){
-        const x=rwVWrap(i*.61803398875+t*(.034+wind*.025),1)*w,y=rwVWrap(i*.371+t*(rain>.02?.69:.075),1)*h;
-        if(rain>.02){draw([{x,y},{x:x-4*q*(1+wind),y:y-12*q}],"rgba(154,207,225,"+(rain*(.15+(i%4)*.035))+")",.7*q);}
+    for(let i=0;i<105;i++){
+        const x=rwVWrap(i*.61803398875+t*(.034+wind*.025),1)*w,y=rwVWrap(i*.371+t*(rain>.02?1.15:.13),1)*h;
+        if(rain>.02){draw([{x,y},{x:x-4*q*(1+wind),y:y-(12+i%5*3)*q}],"rgba(154,207,225,"+(rain*(.28+(i%4)*.055))+")",.7*q);}
         if(snow>.02){ctx.fillStyle="rgba(214,240,246,"+(snow*(.25+(i%4)*.08))+")";ctx.beginPath();ctx.arc(x,y,.55+(i%3)*.35,0,RW_VOYAGE_TAU);ctx.fill();}
     }
-    if(wind>.02)for(let i=0;i<11;i++){
-        const x=rwVWrap(i*.372+t*.16,1)*w,y=h*(.25+(i*.618%1)*.62);
-        draw([{x,y},{x:x+13*q,y:y-3*q},{x:x+25*q,y:y-3*q}],"rgba(121,203,216,"+wind*.17+")",.7*q);
+    if(wind>.02)for(let i=0;i<26;i++){
+        const x=rwVWrap(i*.372+t*.33,1)*w,y=h*(.25+(i*.618%1)*.62);
+        draw([{x,y},{x:x+13*q,y:y-3*q},{x:x+25*q,y:y-3*q}],"rgba(121,203,216,"+wind*.32+")",.7*q);
     }
     // Lightning is a single soft local illumination, not a repeated screen flash.
     if(weather.flash>0&&level("STORM")>.1){
@@ -6220,10 +6268,12 @@ function rwDrawVoyage(ctx,model,w,h,t,weather,language="en"){
     const label=(language==="ko"?["광역 지형 탐색","선체 식별","AR 환경 탐지","항해 추적"]:["TERRAIN MAPPING","VESSEL ACQUISITION","SITUATIONAL AWARENESS","VOYAGE TRACKING"])[scene];
     ctx.save();ctx.font="600 "+Math.round(9.5*q)+"px system-ui";ctx.textAlign="left";ctx.textBaseline="middle";
     const barW=ctx.measureText(label).width+27*q;ctx.fillStyle="#071622d9";ctx.fillRect(8*q,8*q,barW,24*q);ctx.fillStyle="#65d4df";ctx.fillRect(8*q,8*q,2*q,24*q);ctx.fillStyle="#d0ecf1";ctx.fillText(label,17*q,20*q);
-    ctx.font="500 "+Math.round(8.5*q)+"px monospace";ctx.textAlign="right";ctx.fillStyle="#9ac0cc";ctx.fillText("SIM",w-10*q,20*q);
+    ctx.font="500 "+Math.round(8.5*q)+"px monospace";ctx.textAlign="right";ctx.fillStyle="#9ac0cc";ctx.fillText(weather.kind+" · SIM",w-10*q,20*q);
     for(let k=0;k<4;k++){ctx.fillStyle=k===scene?"#78e0e7":"#436579";ctx.fillRect(w/2-23*q+k*12*q,h-12*q,9*q,2*q);}
     ctx.restore();
 }
+
+
 let rwIntroAnimation;
 function initRiverWatchIntro(){
     const intro=document.getElementById("intro");
@@ -6327,7 +6377,7 @@ function initRiverWatchIntro(){
         // Reduced-motion mode keeps the requested voyage active, at a gentle pace and without lightning.
         if(reduced.matches)state.flash=0;
         rwDrawVoyage(ctx,model,w,h,t,state,typeof rwLanguage==="undefined"?"en":rwLanguage);
-        frameMs=rwVMix(frameMs,Math.max(reduced.matches?70:42,Math.min(125,(performance.now()-started)*1.35)),.20);
+        frameMs=rwVMix(frameMs,Math.max(reduced.matches?70:30,Math.min(110,(performance.now()-started)*1.10)),.20);
         hasFrame=true;
     }
     function canAnimate(){
@@ -6336,7 +6386,7 @@ function initRiverWatchIntro(){
     }
     function measure(){
         const r=hero.getBoundingClientRect();if(!ctx||r.width<2||r.height<2)return false;
-        const dpr=Math.min(1.35,devicePixelRatio||1),nw=Math.round(r.width),nh=Math.round(r.height);
+        const dpr=Math.min(1.15,devicePixelRatio||1),nw=Math.round(r.width),nh=Math.round(r.height);
         if(nw!==w||nh!==h||lastDpr!==dpr){
             w=nw;h=nh;lastDpr=dpr;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);hasFrame=false;
         }
