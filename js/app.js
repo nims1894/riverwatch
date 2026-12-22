@@ -2903,6 +2903,7 @@
                 icon: icons.indexOf(h.configId),
                 count: members.length,
                 historyTickers: members.map(m => m.name),
+                historyWeights: Object.fromEntries(members.map(m => [String(m.name).toUpperCase(), m.v])),
             };
             groups.push(group);
             for (const member of members)

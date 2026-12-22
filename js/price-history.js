@@ -48,7 +48,7 @@
           for(const pair of (Array.isArray(item.ohlc)?item.ohlc:[])){
             if(Array.isArray(pair)&&validBar(pair[0],pair[1])&&pair[0]<=dateKey(new Date(now)))bars.set(pair[0],pair[1]);
           }
-          if(bars.size)candles.set(ticker,bars);
+          if(bars.size){candles.set(ticker,bars);ratingCache.clear();}
           if(Number.isFinite(item.candleChecked)&&item.candleChecked<=now)candleChecked.set(ticker,item.candleChecked);
           if(item.candleWarning===true)candleWarning.add(ticker);
           if(rows.size&&Number.isFinite(item.updated)&&item.updated>0&&item.updated<=now)updated.set(ticker,item.updated);
@@ -199,7 +199,7 @@
           if(newStates.has(ticker))states.set(ticker,newStates.get(ticker));
           candleChecked.set(ticker,received);
           const ohlc=incomingCandles.get(ticker);
-          if(ohlc?.size){const old=candles.get(ticker)||new Map();ohlc.forEach((v,d)=>old.set(d,v));candles.set(ticker,old);candleWarning.delete(ticker);}
+          if(ohlc?.size){const old=candles.get(ticker)||new Map();ohlc.forEach((v,d)=>old.set(d,v));candles.set(ticker,old);ratingCache.clear();candleWarning.delete(ticker);}
           else candleWarning.add(ticker);
           const map=incoming.get(ticker);
           if(map?.size){
@@ -255,11 +255,41 @@
   const ratingCache=new Map();
   const gradeColors={S:"#ffe194",A:"#cb9aff",B:"#72dced",C:"#9bc8b3",D:"#b6bfce","—":"#8297aa"};
   const axisLabels=()=>[["PWR",tr("Power","출력")],["EFF",tr("Efficiency","효율")],["STB",tr("Stability","안정성")],["DUR",tr("Durability","내구성")],["REC",tr("Recovery","회복력")]];
+  // Existing planning assumptions from the 2026-12-20 CAGR review task.
+  const EXPECTED_CAGR=Object.freeze({QQQM:12,SPYM:9.5,SCHD:9,IAUM:5,BITQ:13.5,NVDA:15,MSFT:13,GOOGL:13,PLTR:13});
+  const EXPECTED_CAGR_AS_OF="2026-12-20";
+  function rowWeights(row,tickers){
+    if(tickers.length===1)return [1];
+    const weights=tickers.map(t=>Number(row.historyWeights?.[t]));
+    if(weights.some(w=>!Number.isFinite(w)||w<0))return null;
+    const sum=weights.reduce((s,v)=>s+v,0);return sum>0?weights.map(w=>w/sum):null;
+  }
+  function expectedCagr(row){
+    const tickers=getTickers(row),weights=rowWeights(row,tickers);
+    if(!tickers.length||!weights||tickers.some(t=>!Object.hasOwn(EXPECTED_CAGR,t)))return null;
+    return tickers.reduce((s,t,i)=>s+weights[i]*EXPECTED_CAGR[t],0);
+  }
+  function chooseRatingCloses(closeMap,candleMap){
+    const close=closeMap||new Map(),ohlc=new Map([...candleMap||[]].filter(([,bar])=>Array.isArray(bar)&&Number.isFinite(bar[3])&&bar[3]>0).map(([d,bar])=>[d,bar[3]]));
+    if(!close.size)return {map:ohlc,kind:ohlc.size?"OHLC":"—"};
+    if(!ohlc.size)return {map:close,kind:"CLOSE"};
+    const overlap=[...ohlc].filter(([d])=>close.has(d));
+    const compatible=overlap.length>=5&&overlap.every(([d,v])=>Math.abs(v/close.get(d)-1)<=.0005);
+    if(compatible)return {map:new Map([...ohlc,...close]),kind:"CLOSE + OHLC"};
+    const last=m=>[...m.keys()].sort().at(-1),gap=(Date.parse(last(ohlc))-Date.parse(last(close)))/86400000;
+    return gap>7||(gap>=-7&&ohlc.size>close.size)?{map:ohlc,kind:"OHLC"}:{map:close,kind:"CLOSE"};
+  }
   function ratingFor(row){
-    const tickers=getTickers(row),key=tickers.join("|");
+    const tickers=getTickers(row),weights=rowWeights(row,tickers),key=JSON.stringify([tickers,weights]);
     if(ratingCache.has(key))return ratingCache.get(key);
-    const series=buildSeries(source,tickers,"ALL"),result=window.RWEngineRating?.evaluate(series,source.get("SPYM"))||null;
-    if(result)ratingCache.set(key,result);return result;
+    const inputs=tickers.map(t=>chooseRatingCloses(source.get(t),candles.get(t)));
+    const history=new Map(tickers.map((t,i)=>[t,inputs[i].map]));
+    let series=weights?buildSeries(history,tickers,"ALL"):null;
+    if(series?.group&&weights)series={...series,values:series.dates.map((_,i)=>series.components.reduce((s,c,j)=>s+c.values[i]*weights[j],0))};
+    const benchmark=chooseRatingCloses(source.get("SPYM"),candles.get("SPYM"));
+    const result=window.RWEngineRating?.evaluate(series,benchmark.map)||null;
+    if(result){result.historyFrom=series?.dates?.[0]||null;result.historyCount=series?.dates?.length||0;result.historySources=[...new Set(inputs.map(v=>v.kind))].join(" / ");ratingCache.set(key,result);}
+    return result;
   }
   function drawBack(cv,row,period="3M") {
     const c=cv.getContext("2d");c.setTransform(3,0,0,3,0,0);c.clearRect(0,0,200,270);
@@ -298,8 +328,15 @@
     panel.replaceChildren();
     const title=document.createElement("h3");title.textContent=tr("ENGINE RATING","엔진 성능평가");panel.append(title);
     const badge=document.createElement("div");badge.className="rw-rating-banner";badge.style.setProperty("--rating-ink",gradeColors[rating?.grade||"—"]);const rank=document.createElement("strong");rank.textContent=(rating?.grade||"—")+"  "+(rating?.total==null?"—":rating.total.toFixed(1))+" / 100";const sub=document.createElement("small");sub.textContent=tr("PRICE-ONLY · PROVISIONAL","가격 기준 · 잠정평가");badge.append(rank,sub);panel.append(badge);
+    const expected=document.createElement("div");expected.className="rw-rating-expected";
+    const expectedLabel=document.createElement("span");expectedLabel.textContent=tr("EXPECTED CAGR","기대 CAGR");
+    const expectedValue=document.createElement("strong");const estimate=expectedCagr(row);expectedValue.textContent=estimate==null?"—":estimate.toFixed(2)+"%";
+    const expectedBasis=document.createElement("small");expectedBasis.textContent=tr("Planning assumption · ","계획 기준값 · ")+EXPECTED_CAGR_AS_OF;
+    expected.append(expectedLabel,expectedValue,expectedBasis);panel.append(expected);
     const note=document.createElement("p");note.textContent=tr("USD close only · dividends excluded · split adjustment unverified · 0% reference for efficiency. Not a forecast or an official rating.","USD 종가 기준 · 배당 미포함 · 분할 보정 미확인 · 효율 기준금리 0%. 미래 전망 또는 공식 등급이 아닙니다.");panel.append(note);
     if(rating?.asOf){const d=document.createElement("p");d.textContent=rating.asOf+" · "+rating.available+"/3 "+tr("periods · benchmark SPYM","기간 · 벤치마크 SPYM");panel.append(d);}
+    if(rating?.historyFrom){const coverage=document.createElement("p");coverage.textContent=rating.historyFrom+" — "+rating.asOf+" · "+rating.historyCount.toLocaleString("en-US")+" "+tr("sessions","거래일")+" · "+rating.historySources;panel.append(coverage);}
+    if(getTickers(row).length>1){const basis=document.createElement("p");basis.textContent=tr("Group rating uses current holding value weights as starting weights on the historical series; not realized portfolio performance.","그룹 평가는 현재 보유 평가금액 비중을 과거 시계열의 초기 비중으로 적용합니다. 실제 투자 수익률이 아닙니다.");panel.append(basis);}
     const grid=document.createElement("div");grid.className="rw-rating-axes";
     (rating?.axes||[]).forEach((axis,i)=>{const item=document.createElement("div");const label=document.createElement("span");label.textContent=labels[i][1]+" · "+Math.round(axis.weight*100)+"%";const val=document.createElement("strong");val.textContent=axis.score==null?"—":axis.score.toFixed(1);item.append(label,val);grid.append(item);});panel.append(grid);
     const explanation=document.createElement("p");explanation.textContent=tr("1Y / 3Y / 5Y scores weighted 15 / 35 / 50%. Missing periods and untested recovery excluded; an open drawdown uses elapsed duration only.","1년/3년/5년 15/35/50% 가중. 기간 부족·미검증 회복은 제외하고 진행 중인 낙폭은 경과기간만 반영합니다.");panel.append(explanation);
@@ -452,5 +489,5 @@
   function close(animated=false){const d=dialog;dialog=null;if(!d)return;const finish=()=>{try{if(d.open)d.close();}finally{d.remove();unlockPageScroll(d);}};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
   function reset(){generation++;source.clear();ratingCache.clear();candles.clear();candleChecked.clear();candleWarning.clear();pending.clear();updated.clear();states.clear();failures.clear();ownerScope=null;hydration=null;close();}
   function purge(){reset();clearDisk();}
-  window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries,extrema};
+  window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries,extrema,expectedCagr,chooseRatingCloses};
 })();

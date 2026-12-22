@@ -161,3 +161,8 @@ html.rw-history-scroll-lock body{position:fixed!important;top:var(--rw-history-s
 @media(max-width:350px){.rw-history-view-tabs button{font-size:9px;padding-inline:4px}.rw-history-dialog .rw-history-head{gap:4px}.rw-history-dialog .rw-history-close{flex-basis:32px;width:32px;min-width:32px;height:32px;min-height:32px}}
 @media(max-height:660px){.rw-history-dialog .rw-chart-view .rw-history-plot{max-height:36dvh}}
 @media(max-height:500px){.rw-history-dialog .rw-chart-view .rw-history-plot{max-height:30dvh;min-height:95px}}
+
+.rw-rating-expected{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 12px;margin-top:8px;padding:10px 12px;border:1px solid #345b6d;border-radius:8px;background:#12283a;color:#c2d8e4}
+.rw-rating-expected span{font-size:12px;font-weight:650;letter-spacing:.04em}
+.rw-rating-expected strong{font-size:22px;color:#a3e6eb;font-variant-numeric:tabular-nums}
+.rw-rating-expected small{grid-column:1/-1;color:#9aafbe;font-size:11px}
