@@ -3295,7 +3295,7 @@
             txt(
                 row.count > 1
                     ? row.count + " holdings"
-                    : row.quantity.toLocaleString("en-US", { maximumFractionDigits: 5 }) + " sh.",
+                    : row.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " sh.",
                 13,
                 166,
                 12,
