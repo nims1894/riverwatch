@@ -109,11 +109,8 @@ function signedRead(i){const s=i.value.replaceAll(',','').trim();return /^-?\d+(
 function signedField(label,v){const i=el('input',null,'num');i.inputMode='decimal';i.value=Number.isFinite(v)?fixed2(v):'';i.setAttribute('aria-label',label);i.autocomplete='off';let last=i.value;selectAllOnFocus(i,()=>{i.value=i.value.replaceAll(',','');last=i.value});i.oninput=()=>{if(/^-?\d*(\.\d{0,2})?$/.test(i.value.replaceAll(',','')))last=i.value;else i.value=last};i.onblur=()=>{if(/^-?\d+\.$/.test(i.value))i.value+='0';const n=signedRead(i);if(Number.isFinite(n))i.value=fixed2(n);last=i.value};return [add(el('div',null,'inputrow'),el('label',label),i),i]}
 let engineDirty=false;
 function discardEngine(){if(!engineDirty)return true;if(!confirm(lang('엔진 임시 변경을 취소하시겠습니까?','Discard unsaved engine changes?')))return false;engineDirty=false;return true}
-function engineRequests(e,inputs,review,trend,aiDate,nv,nvDate){
- const reqs=[],changes=[];
- for(const [a,i] of inputs){const v=signedRead(i);if(i.value=== ''&&!Number.isFinite(a.expectedCAGR))continue;if(!Number.isFinite(v)||v<=-100||v>100)throw Error(lang('CAGR 입력값을 확인하세요.','Check CAGR values.'));if(v!==Number(fixed2(a.expectedCAGR*100).replaceAll(',','')))changes.push({ticker:a.ticker,before:a.expectedCAGR,value:v/100})}
- const rd=dateString(e.reviewDate),ad=dateString(e.aiUpdatedAt),nd=dateString(e.nvdaUpdatedAt);
- if(changes.length||review.value!==rd){if(!review.value)throw Error(lang('엔진 검토일을 입력하세요.','Enter engine review date.'));reqs.push(changes.length?{field:'CAGR',changes,beforeDate:rd,date:review.value}:{field:'REVIEW_DATE',before:rd,value:review.value})}
+function engineRequests(e,trend,aiDate,nv,nvDate){
+ const reqs=[],ad=dateString(e.aiUpdatedAt),nd=dateString(e.nvdaUpdatedAt);
  if(trend.value!==String(e.aiTrend||'')||aiDate.value!==ad){if(!trend.value||!aiDate.value)throw Error(lang('AI 투자 추세와 날짜를 확인하세요.','Check AI trend and date.'));reqs.push({field:'AI_TREND',before:e.aiTrend,value:trend.value,beforeDate:ad,date:aiDate.value})}
  const nvValue=signedRead(nv),nvChanged=nv.value!==''?nvValue!==Number(fixed2(e.nvdaDcYoY).replaceAll(',','')):Number.isFinite(e.nvdaDcYoY);
  if(nvChanged||nvDate.value!==nd){if(!Number.isFinite(nvValue)||nvValue<0||nvValue>100||!nvDate.value)throw Error(lang('NVIDIA 성장률과 날짜를 확인하세요.','Check NVIDIA growth and date.'));reqs.push({field:'NVDA_DC',before:e.nvdaDcYoY,value:nvChanged?nvValue:e.nvdaDcYoY,beforeDate:nd,date:nvDate.value})}
@@ -122,17 +119,19 @@ function engineRequests(e,inputs,review,trend,aiDate,nv,nvDate){
 function editAlias(a){configModal(lang('계좌 별칭','Account alias'),body=>{body.append(el('div',a.accountName,'label'));const input=el('input');input.value=a.alias||'';input.maxLength=40;input.className='full';input.setAttribute('aria-label',lang('별칭','Alias'));selectAllOnFocus(input);body.append(input);return()=>({field:'ALIAS',accountId:a.accountId,before:a.alias||'',value:input.value})})}
 function renderEngine(root){
  engineDirty=false;const c=card(),e=db.engine||{},active=db.assets.filter(a=>a.active!==false),pct=v=>Number.isFinite(v)?fixed2(v)+'%':'—';
- c.append(line(lang('엔진 파워 (%)','Engine power (%)'),pct(e.cagrPercent),'total'));root.append(c);
- if(!configEnabled()){c.append(line(lang('검토일','Review date'),e.reviewDate||'—'));for(const a of active)c.append(line(a.ticker+' (%)',pct(a.expectedCAGR*100)));root.append(add(card(),line(lang('AI CAPEX 추세','AI CAPEX trend'),e.aiTrend||'—','textval'),line(lang('업데이트 일자','Updated date'),e.aiUpdatedAt||'—')),add(card(),line('NVDA DC YoY (%)',pct(e.nvdaDcYoY)),line(lang('업데이트 일자','Updated date'),e.nvdaUpdatedAt||'—'),el('div',lang('엔진 설정 저장은 서버 검증 후 활성화됩니다.','Engine editing requires verified API support.'),'notice')));return}
- const inputs=[];for(const a of active){const [r,i]=signedField(a.ticker+' (%)',a.expectedCAGR*100);c.append(r);inputs.push([a,i])}
- const [rr,review]=dateField(lang('검토일','Review date'),e.reviewDate);c.append(rr);
+ c.append(line(lang('엔진 파워 (%)','Engine power (%)'),pct(e.cagrPercent),'total'));
+ const modes={MODEL:lang('자동 모델','Auto model'),LEGACY:lang('기존 설정','Legacy setting'),FALLBACK:lang('기존값 복구','Fallback')};
+ c.append(line(lang('산출 모드','Calculation mode'),modes[e.mode]||'—'),line(lang('갱신일','Updated date'),e.reviewDate||'—'));
+ for(const a of active)c.append(line(a.ticker+' (%)',pct(Number.isFinite(a.expectedCAGR)?a.expectedCAGR*100:NaN)));
+ c.append(el('div',lang('자동 산출 · 조회 전용','Calculated · Read only'),'notice'));root.append(c);
+ if(!configEnabled()){root.append(add(card(),line(lang('AI CAPEX 추세','AI CAPEX trend'),e.aiTrend||'—','textval'),line(lang('업데이트 일자','Updated date'),e.aiUpdatedAt||'—')),add(card(),line('NVDA DC YoY (%)',pct(e.nvdaDcYoY)),line(lang('업데이트 일자','Updated date'),e.nvdaUpdatedAt||'—'),el('div',lang('수동 지표 편집은 서버 검증 후 활성화됩니다.','Manual indicator editing requires verified API support.'),'notice')));return}
  const ops=[['',lang('선택','Select')],['STR_INC',lang('강한 증가','Strong increase')],['INC',lang('증가','Increase')],['STABLE',lang('유지','Stable')],['DEC',lang('감소','Decrease')],['STR_DEC',lang('강한 감소','Strong decrease')]];
  const ai=card(),trend=select(ops,e.aiTrend||'',()=>{});trend.setAttribute('aria-label',lang('AI CAPEX 추세','AI CAPEX trend'));trend.classList.add('ai-trend-select');const [ar,aiDate]=dateField(lang('업데이트 일자','Updated date'),e.aiUpdatedAt);ai.append(add(el('div',null,'inputrow'),el('label',lang('AI CAPEX 추세','AI CAPEX trend')),trend),ar);
  const nv=card(),[nr,ni]=signedField('NVDA DC YoY (%)',e.nvdaDcYoY),[ndr,nvDate]=dateField(lang('업데이트 일자','Updated date'),e.nvdaUpdatedAt);nv.append(nr,ndr);root.append(ai,nv);
- const fields=[...inputs.map(x=>x[1]),review,trend,aiDate,ni,nvDate],baseline=fields.map(i=>i.value.replaceAll(',','')),err=el('div',null,'notice error');
+ const fields=[trend,aiDate,ni,nvDate],baseline=fields.map(i=>i.value.replaceAll(',','')),err=el('div',null,'notice error');
  const cancel=btn(lang('취소','Cancel'),()=>{if(!busy){engineDirty=false;render()}}),apply=btn(lang('적용하기','Apply'),async()=>{
  if(busy)return;if(drafts.size||pendingRequest){err.textContent=lang('리퓨얼 임시 변경부터 처리하세요.','Finish staged refuel changes first.');return}
- let reqs;try{reqs=engineRequests(e,inputs,review,trend,aiDate,ni,nvDate)}catch(x){err.textContent=x.message;return}
+ let reqs;try{reqs=engineRequests(e,trend,aiDate,ni,nvDate)}catch(x){err.textContent=x.message;return}
  if(!reqs.length){engineDirty=false;render();return}
  busy=true;fields.forEach(i=>i.disabled=true);cancel.disabled=true;apply.disabled=true;err.textContent='';let completed=0,problem=null;
  try{for(const req of reqs){await api('ledgerConfig',req);completed++}}catch(x){problem=x}
