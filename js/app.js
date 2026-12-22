@@ -3333,7 +3333,7 @@
                     700,
                     "right",
                 );
-            } else
+            } else if (row.parent)
                 txt(
                     "GROUP " + (row.parent[1] === "MAX" ? "MAX " : "MIN ") + row.parent[0] + "%",
                     187,
