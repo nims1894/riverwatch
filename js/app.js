@@ -2801,6 +2801,55 @@
             paint(progress === 1 ? ratio : ratio * (1 - (1 - progress) ** 3), phase), 0.25);
     }
 
+    // Scope applies only to the Portfolio Overview and its lower holding cards.
+    // Engine Power, dashboard calculations, targets and history remain fleet-wide.
+    let rwScopeChoice="ALL", rwScopeData=null, rwScopeFlight=null, rwScopeGeneration=0, rwScopeAt=0, rwScopeError=false;
+    const rwScopeLabels={ALL:["All Fleet","전체 통합"],CAPTAIN:["Captain","내 계좌 통합"],HATCHLINGS:["Hatchlings","헤츨링 통합"],HATCHLING01:["Hatchling 01","헤츨링 1"],HATCHLING02:["Hatchling 02","헤츨링 2"],HATCHLING03:["Hatchling 03","헤츨링 3"]};
+    const rwScopeT=(en,ko)=>document.documentElement.lang==="ko"?ko:en;
+    function rwScopeLocalize(){
+        const select=document.getElementById("rwPortfolioScope");if(!select)return;
+        for(const o of select.options){const t=rwScopeLabels[o.value];if(t)o.textContent=rwScopeT(t[0],t[1]);}
+        select.setAttribute("aria-label",rwScopeT("Portfolio scope","포트폴리오 조회 범위"));
+        const retry=document.getElementById("rwScopeRetry");if(retry)retry.textContent=rwScopeT("Retry","재시도");
+        const notice=document.getElementById("rwScopeNotice");if(notice&&rwScopeChoice!=="ALL")notice.textContent=rwScopeError?rwScopeT("Account data unavailable. Retry or select All Fleet.","계좌 조회 실패. 재시도 또는 전체 통합을 선택하세요."):rwScopeData?rwScopeT("Holdings only · Fleet targets unchanged","보유종목 기준 · 전체 항해 목표 유지"):rwScopeT("Loading account holdings…","계좌 보유종목 조회 중…");
+    }
+    function rwScopeReset(){
+        rwScopeGeneration++;rwScopeChoice="ALL";rwScopeData=null;rwScopeFlight=null;rwScopeAt=0;rwScopeError=false;
+        const panel=document.getElementById("rwScopePanel");if(panel)panel.hidden=true;
+        const select=document.getElementById("rwPortfolioScope");if(select)select.value="ALL";
+        const deck=document.getElementById("trimDeckList");if(deck){deck.disposeDeck?.();deck.replaceChildren();}
+    }
+    window.addEventListener("rw-scope-clear",rwScopeReset);
+    window.addEventListener("rw-scope-refresh",()=>{rwScopeGeneration++;rwScopeData=null;rwScopeFlight=null;rwScopeAt=0;rwScopeError=false;});
+    function rwScopeControl(){
+        const p=document.getElementById("rwScopePanel"),s=document.getElementById("rwPortfolioScope"),notice=document.getElementById("rwScopeNotice"),retry=document.getElementById("rwScopeRetry");
+        if(!p||!s)return "ALL";
+        if(window.RWSecure?.role?.()!=="captain"){p.hidden=true;rwScopeChoice="ALL";return "ALL";}
+        p.hidden=false;s.value=rwScopeChoice;s.onchange=()=>{rwScopeChoice=s.value;rwScopeError=false;rwRenderPortfolioDeck();};
+        retry.onclick=()=>{rwScopeData=null;rwScopeError=false;rwRenderPortfolioDeck();};
+        const scoped=rwScopeChoice!=="ALL";notice.hidden=!scoped;retry.hidden=!scoped||!rwScopeError;
+        rwScopeLocalize();return rwScopeChoice;
+    }
+    function rwRenderPortfolioDeck(){
+        const scope=rwScopeControl(),deck=document.getElementById("trimDeckList");if(!deck)return;
+        if(scope==="ALL"){renderAssetDeck(deck,riverwatch.calc.allocationHoldings||[]);return;}
+        function empty(message){deck.disposeDeck?.();deck.textContent=message;}
+        if(!rwScopeData||Date.now()-rwScopeAt>600000){
+            rwScopeData=null;empty(rwScopeError?rwScopeT("Account data unavailable","계좌 데이터 조회 실패"):rwScopeT("Loading account holdings…","계좌 보유종목 조회 중…"));
+            if(rwScopeFlight||rwScopeError)return;
+            const generation=rwScopeGeneration;
+            const flight=window.RWSecure.ledgerView().then(d=>{if(generation!==rwScopeGeneration||window.RWSecure.role()!=="captain")return;rwScopeData=d;rwScopeAt=Date.now();})
+              .catch(()=>{if(generation===rwScopeGeneration)rwScopeError=true;})
+              .finally(()=>{if(rwScopeFlight===flight)rwScopeFlight=null;if(generation===rwScopeGeneration&&window.RWSecure.role()==="captain"&&rwScopeChoice!=="ALL")rwRenderPortfolioDeck();});
+            rwScopeFlight=flight;return;
+        }
+        try{
+            const v=window.RWPortfolioScope.build(rwScopeData,scope,getEnabledPortfolioConfig(),riverwatch.portfolio);
+            if(v.value>0)renderAssetDeck(deck,v.holdings,v.value,true);
+            else empty(rwScopeT("No holdings","보유종목 없음"));
+        }catch{rwScopeError=true;rwScopeData=null;empty(rwScopeT("Account data unavailable","계좌 데이터 조회 실패"));rwScopeControl();}
+    }
+
     function renderBoatyard() {
         const manualConfig = riverwatch.manualConfig || {};
         const enginePowerReviewDate = formatDisplayDate(manualConfig.ENGINE_POWER_REVIEW_DATE);
@@ -2829,11 +2878,10 @@
 
         renderEngineGauge(expectedCagr, requiredCagr, powerRatio, enginePowerReviewDate);
 
-        const deck = document.getElementById("trimDeckList");
-        if (deck) renderAssetDeck(deck, riverwatch.calc.allocationHoldings || []);
+        rwRenderPortfolioDeck();
     }
 
-    function renderAssetDeck(root, holdings) {
+    function renderAssetDeck(root, holdings, scopedPosition=null, isScoped=false) {
         root.disposeDeck?.();
         const key = "riverwatch.boatyard.deckView";
         let mode = root.deckMode;
@@ -2843,7 +2891,7 @@
         const groups = [],
             assets = [];
         const icons = ["GROWTH_ETF", "CORE_ETF", "DIVIDEND", "GOLD", "CRYPTO", "INDIVIDUAL"];
-        const denominator = Number(riverwatch.calc.currentPosition);
+        const denominator = isScoped ? scopedPosition : Number(riverwatch.calc.currentPosition);
         for (const h of holdings) {
             const members = Object.values(h.members || {});
             const group = {
@@ -2851,7 +2899,7 @@
                 v: h.valueKRW,
                 b: h.costBasisKRW,
                 quantity: h.quantity,
-                rule: [h.target, h.controlType],
+                rule: isScoped ? null : [h.target, h.controlType],
                 icon: icons.indexOf(h.configId),
                 count: members.length,
                 historyTickers: members.map(m => m.name),
@@ -3285,7 +3333,7 @@
                     700,
                     "right",
                 );
-            } else
+            } else if (row.parent)
                 txt(
                     "GROUP " + (row.parent[1] === "MAX" ? "MAX " : "MIN ") + row.parent[0] + "%",
                     187,
@@ -5462,6 +5510,7 @@ function rwSetLanguage(lang) {
     try{localStorage.setItem(rwLanguageKey,rwLanguage)}catch{}
     document.querySelectorAll("[data-rw-lang]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.rwLang===rwLanguage)));
     rwLocalizeDOM();
+    if(typeof rwScopeLocalize==='function')rwScopeLocalize();
     const refresh=document.getElementById("refreshDashboardBtn");if(refresh){refresh.setAttribute("aria-label",rwTranslate("Refresh dashboard"));refresh.title=rwTranslate("Refresh dashboard");}
     document.querySelector("#boatyardPage .engine-power-hero canvas")?.rwRepaint?.();
     document.getElementById("healthMatrixSummary")?.paintCluster?.();

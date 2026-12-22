@@ -19,7 +19,7 @@
     document.body.dataset.rwLocked='true';
     document.body.dataset.rwAuthStage=stage;
     document.getElementById('rwLogin').hidden=stage!=='login';
-    cache=null; flight=null; window.RWPriceHistory?.reset();
+    cache=null; flight=null; window.RWPriceHistory?.reset(); window.dispatchEvent(new Event('rw-scope-clear'));
     syncAuthBootStage();
   }
   function checking() {
@@ -53,7 +53,8 @@
     const user=activeUser, generation=epoch;
     const request=fetchBundle(user).then(result=>{
       if(epoch!==generation || activeUser!==user || !isActive()) throw new Error('Session changed');
-      cache={data:result.csv,time:Date.now()};
+      cache={data:result.csv,time:Date.now(),role:result.role};
+      window.dispatchEvent(new Event('rw-scope-refresh'));
     }).catch(e=>{if(e.denied && epoch===generation) void logout();throw e;})
       .finally(()=>{if(flight===request)flight=null;});
     flight=request;
@@ -82,10 +83,31 @@
       return result.history;
     } finally {clearTimeout(timer);}
   }
+  async function fetchLedgerView() {
+    await ready;
+    if(!isActive() || cache?.role!=='captain') throw new Error('Access denied');
+    const user=activeUser,generation=epoch;
+    const valid=()=>epoch===generation&&activeUser===user&&isActive()&&cache?.role==='captain';
+    const token=await user.getIdToken();
+    if(!valid())throw new Error('Session changed');
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
+    try{
+      const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action:'ledgerRead',idToken:token}),cache:'no-store',credentials:'omit',signal:controller.signal});
+      if(!valid())throw new Error('Session changed');
+      if(!r.ok)throw new Error('Ledger data unavailable');
+      const d=await r.json();
+      if(!valid())throw new Error('Session changed');
+      if(d.error==='UNAUTHORIZED'){void logout();throw new Error('Access denied');}
+      if(d.ok!==true||d.role!=='captain'||!Array.isArray(d.accounts)||!Array.isArray(d.assets)||!Array.isArray(d.holdings))throw new Error('Ledger data unavailable');
+      return {accounts:d.accounts,assets:d.assets,holdings:d.holdings};
+    }finally{clearTimeout(timer);}
+  }
   window.RWSecure = {
     ready,
     isActive,
     history:fetchPriceHistory,
+    role:()=>isActive()?cache?.role:null,
+    ledgerView:fetchLedgerView,
     historyCacheOwner:()=>isActive()?activeUser.uid:null,
     refresh:refreshBundle,
     async csv(key) {
@@ -125,7 +147,7 @@
         try {
           const result=await fetchBundle(user);
           if(generation!==epoch)return;
-          activeUser=user;cache={data:result.csv,time:Date.now()};
+          activeUser=user;cache={data:result.csv,time:Date.now(),role:result.role};
           document.getElementById('rwRole').textContent=result.role.toUpperCase();
           document.getElementById('rwLogin').hidden=true;delete document.body.dataset.rwLocked;delete document.body.dataset.rwAuthStage;
           if(typeof window.setBootState==='function') window.setBootState('syncing','SYNCING CORE DATA');
