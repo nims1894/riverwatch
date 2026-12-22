@@ -280,14 +280,14 @@
     return gap>7||(gap>=-7&&ohlc.size>close.size)?{map:ohlc,kind:"OHLC"}:{map:close,kind:"CLOSE"};
   }
   function ratingFor(row){
-    const tickers=getTickers(row),weights=rowWeights(row,tickers),key=JSON.stringify([tickers,weights]);
+    const tickers=getTickers(row),weights=rowWeights(row,tickers),key=JSON.stringify([tickers,weights,expectedCagr(row)]);
     if(ratingCache.has(key))return ratingCache.get(key);
     const inputs=tickers.map(t=>chooseRatingCloses(source.get(t),candles.get(t)));
     const history=new Map(tickers.map((t,i)=>[t,inputs[i].map]));
     let series=weights?buildSeries(history,tickers,"ALL"):null;
     if(series?.group&&weights)series={...series,values:series.dates.map((_,i)=>series.components.reduce((s,c,j)=>s+c.values[i]*weights[j],0))};
     const benchmark=chooseRatingCloses(source.get("SPYM"),candles.get("SPYM"));
-    const result=window.RWEngineRating?.evaluate(series,benchmark.map)||null;
+    const result=window.RWEngineRating?.evaluate(series,benchmark.map,expectedCagr(row))||null;
     if(result){result.historyFrom=series?.dates?.[0]||null;result.historyCount=series?.dates?.length||0;result.historySources=[...new Set(inputs.map(v=>v.kind))].join(" / ");ratingCache.set(key,result);}
     return result;
   }
@@ -302,7 +302,7 @@
     c.beginPath();c.roundRect(1,1,198,268,13);c.strokeStyle=ink;c.lineWidth=grade==="S"?2:1.5;c.stroke();
     const text=(s,x,y,size,color,weight=500,align="left",max=174)=>{c.font=weight+" "+size+"px system-ui,sans-serif";c.fillStyle=color;c.textAlign=align;c.fillText(s,x,y,max);};
     text(String(row.name),15,29,18,"#e9f7ff",700,"left",127);
-    text(tr("ENGINE RATING","엔진 성능평가"),15,45,9,"#9ab9cb",600);
+    text(tr("ENGINE RATING · 2040","2040 엔진 적합도"),15,45,9,"#9ab9cb",600);
     c.beginPath();c.roundRect(15,53,35,27,5);c.fillStyle=ink+"22";c.fill();c.strokeStyle=ink;c.stroke();
     text(grade,32.5,72,19,ink,800,"center",31);
     text(rating?.total!=null?rating.total.toFixed(1)+" / 100":"— / 100",58,72,17,ink,700,"left",125);
@@ -315,10 +315,10 @@
     else{const known=scores.map((v,i)=>Number.isFinite(v)?i:null).filter(i=>i!==null);if(known.length>=2){for(let k=0;k<known.length;k++){if(known.length===2&&k===1)break;const i=known[k],j=known[(k+1)%known.length],gap=(j-i+5)%5!==1;const a=pts(scores[i]/100,i),b=pts(scores[j]/100,j);c.save();c.setLineDash(gap?[3,3]:[]);c.strokeStyle=gap?"#8297aa":ink;c.lineWidth=gap?1.1:1.8;c.beginPath();c.moveTo(...a);c.lineTo(...b);c.stroke();c.restore();}}}
     scores.forEach((v,i)=>{if(v==null)return;const [x,y]=pts(v/100,i);c.beginPath();c.arc(x,y,2.4,0,Math.PI*2);c.fillStyle=ink;c.fill();});
     const positions=[[100,89],[174,124],[151,204],[49,204],[26,124]];
-    scores.forEach((v,i)=>{const [x,y]=positions[i];text(axisLabels()[i][0],x,y,9,"#a7c5d5",600,"center",48);text(v==null?"N/A":String(Math.round(v)),x,y+13,v==null?10:13,v==null?"#8297aa":ink,700,"center",41);});
-    const status=rating?.available?tr("PRICE-ONLY · PROVISIONAL","가격 기준 · 잠정평가"):tr("INSUFFICIENT HISTORY","평가 데이터 부족");
+    scores.forEach((v,i)=>{const [x,y]=positions[i];text(axisLabels()[i][0],x,y,9,"#a7c5d5",600,"center",48);text(v==null?(i===4&&rating?.available?"N/T":"N/A"):String(Math.round(v)),x,y+13,v==null?10:13,v==null?"#8297aa":ink,700,"center",41);});
+    const status=rating?.available?tr("2040 FIT · PROVISIONAL","2040 적합도 · 잠정"):tr("INSUFFICIENT HISTORY","평가 데이터 부족");
     const knownCount=scores.filter(Number.isFinite).length;
-    text(knownCount>0&&knownCount<5?tr("INCOMPLETE · DASHED LINK","미평가 · 점선 연결"):status,100,235,9,"#d4b68a",700,"center",176);
+    text(knownCount>0&&knownCount<5?tr("UNTESTED · DASHED LINK","미검증 · 점선 연결"):status,100,235,9,"#d4b68a",700,"center",176);
     text(rating?.asOf?rating.asOf+" · "+rating.available+"/3 "+tr("PERIODS","기간")+" · "+knownCount+"/5 "+tr("AXES","항목"):unavailable(row),100,250,9,"#9ab9cb",500,"center",174);
     if(warning(row))text(tr("LAST VALID DATA","마지막 정상 데이터"),100,260,8,"#e6b578",600,"center");
     c.restore();
@@ -326,8 +326,8 @@
   function renderRatingPanel(panel,row){
     const rating=ratingFor(row),labels=axisLabels(),fmt=(v,p=false)=>v==null?"—":v.toFixed(2)+(p?"%":"");
     panel.replaceChildren();
-    const title=document.createElement("h3");title.textContent=tr("ENGINE RATING","엔진 성능평가");panel.append(title);
-    const badge=document.createElement("div");badge.className="rw-rating-banner";badge.style.setProperty("--rating-ink",gradeColors[rating?.grade||"—"]);const rank=document.createElement("strong");rank.textContent=(rating?.grade||"—")+"  "+(rating?.total==null?"—":rating.total.toFixed(1))+" / 100";const sub=document.createElement("small");sub.textContent=tr("PRICE-ONLY · PROVISIONAL","가격 기준 · 잠정평가");badge.append(rank,sub);panel.append(badge);
+    const title=document.createElement("h3");title.textContent=tr("ENGINE RATING · 2040","2040 엔진 적합도");panel.append(title);
+    const badge=document.createElement("div");badge.className="rw-rating-banner";badge.style.setProperty("--rating-ink",gradeColors[rating?.grade||"—"]);const rank=document.createElement("strong");rank.textContent=(rating?.grade||"—")+"  "+(rating?.total==null?"—":rating.total.toFixed(1))+" / 100";const sub=document.createElement("small");sub.textContent=tr("2040 FIT · PROVISIONAL","2040 적합도 · 잠정");badge.append(rank,sub);panel.append(badge);
     const expected=document.createElement("div");expected.className="rw-rating-expected";
     const expectedLabel=document.createElement("span");expectedLabel.textContent=tr("EXPECTED CAGR","기대 CAGR");
     const expectedValue=document.createElement("strong");const estimate=expectedCagr(row);expectedValue.textContent=estimate==null?"—":estimate.toFixed(2)+"%";
@@ -338,13 +338,14 @@
     if(rating?.historyFrom){const coverage=document.createElement("p");coverage.textContent=rating.historyFrom+" — "+rating.asOf+" · "+rating.historyCount.toLocaleString("en-US")+" "+tr("sessions","거래일")+" · "+rating.historySources;panel.append(coverage);}
     if(getTickers(row).length>1){const basis=document.createElement("p");basis.textContent=tr("Group rating uses current holding value weights as starting weights on the historical series; not realized portfolio performance.","그룹 평가는 현재 보유 평가금액 비중을 과거 시계열의 초기 비중으로 적용합니다. 실제 투자 수익률이 아닙니다.");panel.append(basis);}
     const grid=document.createElement("div");grid.className="rw-rating-axes";
-    (rating?.axes||[]).forEach((axis,i)=>{const item=document.createElement("div");const label=document.createElement("span");label.textContent=labels[i][1]+" · "+Math.round(axis.weight*100)+"%";const val=document.createElement("strong");val.textContent=axis.score==null?"—":axis.score.toFixed(1);item.append(label,val);grid.append(item);});panel.append(grid);
-    const explanation=document.createElement("p");explanation.textContent=tr("1Y / 3Y / 5Y scores weighted 15 / 35 / 50%. Missing periods and untested recovery excluded; an open drawdown uses elapsed duration only.","1년/3년/5년 15/35/50% 가중. 기간 부족·미검증 회복은 제외하고 진행 중인 낙폭은 경과기간만 반영합니다.");panel.append(explanation);
+    (rating?.axes||[]).forEach((axis,i)=>{const item=document.createElement("div");const label=document.createElement("span");label.textContent=labels[i][1]+" · "+Math.round(axis.weight*100)+"%";const val=document.createElement("strong");val.textContent=axis.score==null?(axis.key==="recovery"&&rating?.available?"N/T":"—"):axis.score.toFixed(1);item.append(label,val);grid.append(item);});panel.append(grid);
+    const explanation=document.createElement("p");explanation.textContent=tr("Harbor 2040 · Power compares historical price CAGR with the card’s planning CAGR: 100% attainment = 90 pts, 110% = 100 pts. Risk limits are common to all cards. Efficiency uses Sharpe, Stability uses downside deviation, Durability uses MDD. Stability + Durability + Recovery = 65%.","2040 항해 기준 · 출력은 과거 가격 CAGR의 계획 CAGR 달성도: 100% 달성 시 90점, 110% 달성 시 100점. 위험 기준은 전 카드 공통. 효율은 샤프, 안정성은 하방편차, 내구성은 MDD 기준. 안정성·내구성·회복력 합계 65%.");panel.append(explanation);
+    const methodology=document.createElement("p");methodology.textContent=tr("1Y / 3Y / 5Y weighted 15 / 35 / 50%. N/T = no drawdown of 10% or more; missing items are excluded and remaining weights normalized. Recovery uses the longer of completed and open drawdowns; an open duration is a lower bound, not a completed recovery.","1년/3년/5년 15/35/50% 가중. N/T = 10% 이상 낙폭 미경험. 미검증 항목은 제외하고 나머지 비중 재정규화. 회복력은 완료·진행 중 기간 중 긴 값을 사용하며 진행 중 경과기간은 최소치입니다.");panel.append(methodology);
     const t=document.createElement("table");t.className="rw-rating-table";const head=t.createTHead().insertRow();for(const s of [tr("Metric","지표"),"1Y","3Y","5Y"]){const th=document.createElement("th");th.scope="col";th.textContent=s;head.append(th);}
-    const body=t.createTBody();const fields=[[tr("CAGR","연복리 수익률"),"cagr",true],[tr("Avg. monthly","월평균 수익률"),"monthly",true],[tr("Volatility","연환산 변동성"),"vol",true],[tr("Downside deviation","하방편차"),"downside",true],["MDD","mdd",true],[tr("Sharpe (0% ref.)","샤프 (0% 기준)"),"sharpe0"],[tr("Sortino (0% target)","소티노 (목표 0%)"),"sortino0"],["Calmar","calmar"],[tr("Recovery (days)","회복 기간 (거래일)"),"recovery"],[tr("Correlation","상관계수"),"correlation"],["Beta","beta"],[tr("Tracking error","추적오차"),"tracking",true],[tr("Alpha (0% ref.)","알파 (0% 기준)"),"alpha0",true]];
-    for(const [label,key,p] of fields){const r=body.insertRow();const th=document.createElement("th");th.scope="row";th.textContent=label;r.append(th);for(const m of (rating?.periods||[null,null,null])){const cell=r.insertCell();cell.textContent=key==="recovery"?(m?.recovery==null?"—":String(m.recovery)+(m.ongoing?"+":"")):fmt(m?.[key],p);}}
+    const body=t.createTBody();const fields=[[tr("CAGR","연복리 수익률"),"cagr",true],[tr("Power attainment","출력 달성률"),"powerAttainment",true],[tr("Avg. monthly","월평균 수익률"),"monthly",true],[tr("Volatility","연환산 변동성"),"vol",true],[tr("Downside deviation","하방편차"),"downside",true],["MDD","mdd",true],[tr("Sharpe (0% ref.)","샤프 (0% 기준)"),"sharpe0"],[tr("Sortino (0% target)","소티노 (목표 0%)"),"sortino0"],["Calmar","calmar"],[tr("Max recovery (days)","최장 회복 (거래일)"),"completedRecovery"],[tr("Open drawdown (days)","회복 진행 (거래일)"),"openRecovery"],[tr("Correlation","상관계수"),"correlation"],["Beta","beta"],[tr("Tracking error","추적오차"),"tracking",true],[tr("Alpha (0% ref.)","알파 (0% 기준)"),"alpha0",true]];
+    for(const [label,key,p] of fields){const r=body.insertRow();const th=document.createElement("th");th.scope="row";th.textContent=label;r.append(th);for(const m of (rating?.periods||[null,null,null])){const cell=r.insertCell();cell.textContent=key==="completedRecovery"?(m?.completedRecovery==null?(m&&m.recovery==null?"N/T":"—"):String(m.completedRecovery)):key==="openRecovery"?(m?.openRecovery==null?"—":String(m.openRecovery)+"+"):fmt(m?.[key],p);}}
     panel.append(t);
-    const foot=document.createElement("p");foot.textContent=tr("S ≥90 · A ≥80 · B ≥65 · C ≥50 · D <50. + = recovery ongoing. Fixed internal score bands, not investment recommendations.","S 90↑ · A 80↑ · B 65↑ · C 50↑ · D 50 미만. +는 회복 진행 중. 내부 절대평가 기준이며 매매 신호가 아닙니다.");panel.append(foot);
+    const foot=document.createElement("p");foot.textContent=tr("S ≥90 · A ≥80 · B ≥65 · C ≥50 · D <50. + = recovery ongoing. Internal mission-fit bands; not survival probabilities or investment recommendations.","S 90↑ · A 80↑ · B 65↑ · C 50↑ · D 50 미만. +는 회복 진행 중. 내부 항해 적합도 기준이며 생존 확률 또는 매매 신호가 아닙니다.");panel.append(foot);
   }
   // Native modal dialogs make the background inert, but do not lock document scrolling.
   const scrollOwners=new Set();
