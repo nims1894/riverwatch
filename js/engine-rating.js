@@ -1,9 +1,9 @@
-/* RiverWatch Engine Rating v0.2 — Harbor 2040 mission fit, historical price-only, zero-rate proxy. */
+/* RiverWatch Engine Rating v0.3 — Harbor 2040 mission fit, historical price-only, zero-rate proxy. */
 (function(root){
 "use strict";
-// Power is historical price CAGR divided by the card's approved planning CAGR.
+// Power uses a common historical price CAGR scale for every asset.
 // Common risk limits deliberately do not excuse speculative assets for their role.
-const P=[{key:"power",weight:.20,anchors:[-.5,0,.5,.85,1.10]},{key:"efficiency",weight:.15,anchors:[-.5,0,.35,.7,1.1]},{key:"stability",weight:.20,anchors:[45,30,20,12,5]},{key:"durability",weight:.30,anchors:[70,50,35,20,10]},{key:"recovery",weight:.15,anchors:[1008,756,504,252,63]}];
+const P=[{key:"power",weight:.20,anchors:[0,3,6,9,12]},{key:"efficiency",weight:.15,anchors:[-.5,0,.35,.7,1.1]},{key:"stability",weight:.20,anchors:[45,30,20,12,5]},{key:"durability",weight:.30,anchors:[70,50,35,20,10]},{key:"recovery",weight:.15,anchors:[1008,756,504,252,63]}];
 const YEARS=[1,3,5], W=[.15,.35,.50], DAY=86400000;
 const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
 const stdev=a=>{if(a.length<2)return null;const m=mean(a);return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1));};
@@ -27,14 +27,13 @@ function metrics(rows,bench){
  return {cagr,monthly:monthly.length?mean(monthly)*100:null,vol:sd==null?null:sd*Math.sqrt(252)*100,downside:down*Math.sqrt(252)*100,mdd:-100*mdd,sharpe0,sortino0,calmar,recovery,completedRecovery,openRecovery,ongoing,correlation,beta,tracking,alpha0,from:rows[0][0],to:rows.at(-1)[0],n:r.length};
 }
 function grade(n){return n==null?"—":n>=90?"S":n>=80?"A":n>=65?"B":n>=50?"C":"D";}
-function evaluate(series,bench,planningCagr){
- const target=Number.isFinite(planningCagr)&&planningCagr>0?planningCagr:null;
- const periods=YEARS.map(y=>{const m=metrics(windowRows(series,y),bench);return m?{...m,powerAttainment:target==null?null:100*m.cagr/target}:null;}); const available=periods.filter(Boolean).length;
- const raw=m=>[target==null?null:m.cagr/target,m.sharpe0,m.downside,Math.abs(m.mdd),m.recovery];
+function evaluate(series,bench){
+ const periods=YEARS.map(y=>{const m=metrics(windowRows(series,y),bench);return m?{...m,powerScore:score(m.cagr,P[0].anchors)}:null;}); const available=periods.filter(Boolean).length;
+ const raw=m=>[m.cagr,m.sharpe0,m.downside,Math.abs(m.mdd),m.recovery];
  const axes=P.map((p,k)=>{let sum=0,w=0;periods.forEach((m,i)=>{if(!m)return;const v=score(raw(m)[k],p.anchors);if(v!=null){sum+=W[i]*v;w+=W[i];}});return {key:p.key,score:w?sum/w:null,weight:p.weight};});
  const weight=axes.reduce((s,a)=>s+(a.score==null?0:a.weight),0),total=available&&weight>=.8?axes.reduce((s,a)=>s+(a.score??0)*a.weight,0)/weight:null;
  const provisional=true; // close-only and zero-reference return efficiency are not total-return/risk-free adjusted.
- return {periods,axes,total,grade:grade(total),available,coverage:weight,planningCagr:target,provisional,ongoing:periods.some(m=>m?.ongoing),asOf:series?.dates?.at(-1)||null};
+ return {periods,axes,total,grade:grade(total),available,coverage:weight,provisional,ongoing:periods.some(m=>m?.ongoing),asOf:series?.dates?.at(-1)||null};
 }
 root.RWEngineRating={score,metrics,evaluate,grade,windowRows};
 })(typeof window==="undefined"?globalThis:window);

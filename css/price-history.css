@@ -166,3 +166,14 @@ html.rw-history-scroll-lock body{position:fixed!important;top:var(--rw-history-s
 .rw-rating-expected span{font-size:12px;font-weight:650;letter-spacing:.04em}
 .rw-rating-expected strong{font-size:22px;color:#a3e6eb;font-variant-numeric:tabular-nums}
 .rw-rating-expected small{grid-column:1/-1;color:#9aafbe;font-size:11px}
+
+/* Both chart control rows use the same seven-column geometry and button size. */
+.rw-history-dialog{--rw-chart-control-height:32px}
+.rw-history-dialog .rw-history-periods,
+.rw-history-dialog .rw-history-modes{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;width:100%;box-sizing:border-box}
+.rw-history-dialog .rw-history-toggle{grid-column:span 2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;width:auto;min-width:0}
+.rw-history-dialog .rw-history-ma{grid-column:span 5;justify-content:flex-end;min-width:0}
+.rw-history-dialog .rw-history-periods button,
+.rw-history-dialog .rw-history-toggle button{box-sizing:border-box;width:100%;min-width:0;height:var(--rw-chart-control-height);min-height:var(--rw-chart-control-height);margin:0;padding:3px 1px;font-size:11px;line-height:1.1;border-radius:7px;text-align:center;white-space:nowrap}
+@media(max-height:660px){.rw-history-dialog{--rw-chart-control-height:29px}}
+@media(max-width:360px){.rw-history-dialog .rw-history-periods button,.rw-history-dialog .rw-history-toggle button{font-size:9px}}
