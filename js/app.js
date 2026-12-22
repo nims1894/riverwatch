@@ -2716,7 +2716,7 @@
         c.shadowBlur = 0;
         txt("POWER RATIO", X, 165, 11, muted, "center", 600);
         // Center the number and its smaller unit as a single visual group.
-        const ratioText = ratio.toFixed(2), unitGap = 5;
+        const ratioText = needleRatio.toFixed(2), unitGap = 5;
         c.font = '700 33px "DejaVu Sans",sans-serif';
         const numberWidth = Math.min(127, c.measureText(ratioText).width);
         c.font = '600 16px "DejaVu Sans",sans-serif';
@@ -2813,11 +2813,11 @@
             drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, fill);
         gauge.rwRepaint = () => paint(ratio);
         const jitter = createEngineNeedleMotion();
-        // Only the needle oscillates after the entry sweep; numbers, score and arc remain true.
+        // Needle, active arc and its display ratio share one cosmetic value. The CAGR values, score and status stay true.
         gauge.stopSweep = rwAnimateInstrument(gauge, 1600, (progress, phase) => {
             const fill = ratio * (1 - (1 - progress) ** 3);
             const needle = progress < 1 ? fill : ratio * (1 + jitter(phase));
-            paint(needle, phase, fill);
+            paint(needle, phase, needle);
         }, 0.25);
     }
 
