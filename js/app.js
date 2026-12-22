@@ -2622,7 +2622,112 @@
         return amount > 0 ? "is-profit" : "is-loss";
     }
 
-    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio) {
+    // Live fuel instrument only: separate from the closed-month Health Matrix assessment.
+    function calculateEngineFuelState(referenceDate = new Date(), entries = riverwatch.logbook || riverwatch.openSeaLogbook || [], plannedValue = riverwatch.manualConfig?.monthlyContributionKRW) {
+        const dayMs = 86400000;
+        const today = Date.UTC(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate());
+        const dayKey = d => new Date(d).toISOString().slice(0, 10);
+        const planned = toFiniteNumber(plannedValue);
+        const rows = (entries || []).map((row, index) => {
+            const key = getLogbookDateKey(row.date);
+            const raw = row.principalKRW;
+            const principal = raw == null || String(raw).trim() === "" ? null : toFiniteNumber(raw);
+            return { key, index, principal, type: String(row.refuelType || "").trim().toUpperCase() };
+        }).filter(row => row.key && row.key <= dayKey(today))
+            .sort((a, b) => a.key.localeCompare(b.key) || a.index - b.index);
+        let previous = null, regularDate = null, regular = null, extras = 0;
+        for (const row of rows) {
+            const valid = Number.isFinite(row.principal) && row.principal >= 0;
+            const delta = valid && previous !== null ? row.principal - previous : null;
+            if (row.type === "REFUEL" && (delta === null || delta > 0)) {
+                if (regularDate !== row.key) {
+                    regularDate = row.key;
+                    regular = delta;
+                    extras = 0;
+                } else if (regular !== null && delta !== null) regular += delta;
+                else regular = null;
+            } else if (row.type === "EXTRA_REFUEL" && regularDate) {
+                // Each logged extra event is one segment regardless of its amount.
+                extras++;
+            }
+            previous = valid ? row.principal : null;
+        }
+        const unknown = { remaining: null, extras, status: "unknown", regularDate, nextDate: null };
+        if (!regularDate || !(planned > 0) || !(regular > 0)) return unknown;
+        const start = Date.parse(regularDate + "T00:00:00Z");
+        if (!Number.isFinite(start)) return unknown;
+        const d = new Date(start);
+        // The regular monthly refuel is due on the 25th of the following month.
+        const end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 25);
+        const days = Math.max(1, (end - start) / dayMs);
+        const elapsed = Math.max(0, (today - start) / dayMs);
+        const initial = Math.max(2, Math.min(100, regular / planned * 100));
+        const remaining = Math.max(2, initial - (initial - 2) * Math.min(1, elapsed / days));
+        const status = remaining <= 5 ? "warning" : remaining <= 15 ? "caution" : "normal";
+        return { remaining, extras, status, regularDate, nextDate: dayKey(end),
+            planned, regular, daysLeft: Math.max(0, (end - today) / dayMs) };
+    }
+
+    // Fuel visual scale is independent of Engine Power or any financial assessment.
+    function drawEngineFuel(c, fuel, phase = 0) {
+        const left = 310, right = 342, top = 65, bottom = 227;
+        const value = fuel.remaining;
+        const count = Math.max(0, Math.floor(fuel.extras || 0));
+        const units = Math.max(130, 100 + 5 * count);
+        const step = (bottom - top) / units;
+        const fill = value === null ? 0 : value;
+        const tone = fuel.status === "warning" ? "#ff596b" : fuel.status === "caution" ? "#ffc164" : "#54eabf";
+        function text(s, x, y, size, color, align = "center", weight = 600) {
+            c.font = weight + " " + size + 'px "DejaVu Sans",sans-serif';
+            c.fillStyle = color; c.textAlign = align;
+            c.fillText(s, x, y);
+        }
+        c.save();
+        c.shadowBlur = 0;
+        text(typeof rwTranslate === "function" ? rwTranslate("FUEL") : "FUEL", 326, 54, 12, "#d6e6ef");
+        c.fillStyle = "#102b39";
+        c.fillRect(left, top, right - left, bottom - top);
+        c.strokeStyle = "#496775"; c.lineWidth = 1;
+        c.strokeRect(left, top, right - left, bottom - top);
+        const fillHeight = fill * step;
+        if (value !== null) {
+            const g = c.createLinearGradient(0, bottom, 0, bottom - Math.max(1, fillHeight));
+            g.addColorStop(0, tone + "77"); g.addColorStop(1, tone);
+            c.fillStyle = g;
+            c.fillRect(left + 3, bottom - fillHeight, right - left - 6, fillHeight);
+        }
+        for (let i = 0; i < count; i++) {
+            const segment = 5 * step;
+            const gap = Math.min(1.8, segment * 0.26);
+            c.fillStyle = "#c49bff";
+            c.fillRect(left + 3, bottom - fillHeight - (i + 1) * segment + gap / 2, right - left - 6, segment - gap);
+        }
+        for (const tick of [0, 25, 50, 75, 100]) {
+            const y = bottom - tick * step;
+            c.beginPath(); c.moveTo(right, y); c.lineTo(right + 5, y);
+            c.strokeStyle = "#648697"; c.lineWidth = .8; c.stroke();
+            text(String(tick), right + 8, y + 3.2, 9.5, "#8ca8bf", "left", 500);
+        }
+        text(value === null ? "--" : value.toFixed(1) + "%", 326, 249, 17, value === null ? "#8ca8bf" : tone, "center", 700);
+        // Automotive fuel-pump indicator below the percentage; dark when normal.
+        const active = fuel.status === "warning" || fuel.status === "caution";
+        const pulse = fuel.status === "warning" ? 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2 / 1.25)) : 1;
+        c.translate(313, 257);
+        c.globalAlpha = active ? pulse : 0.65;
+        c.strokeStyle = active ? tone : "#34505e";
+        c.lineWidth = 1.8; c.lineCap = "round"; c.lineJoin = "round";
+        c.shadowColor = active ? tone : "transparent"; c.shadowBlur = active ? 7 * pulse : 0;
+        c.strokeRect(1, 0, 13, 20);
+        c.strokeRect(4, 3, 7, 6);
+        c.beginPath(); c.moveTo(0, 21); c.lineTo(16, 21);
+        c.moveTo(14, 12); c.lineTo(17, 12); c.quadraticCurveTo(19, 12, 19, 15);
+        c.lineTo(19, 18); c.quadraticCurveTo(19, 22, 22, 21);
+        c.quadraticCurveTo(24, 21, 24, 17); c.lineTo(24, 7); c.lineTo(20, 3);
+        c.moveTo(22, 5); c.lineTo(22, 10); c.lineTo(24, 10); c.stroke();
+        c.restore();
+    }
+
+    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio, fuel = { remaining: null, extras: 0, status: 'unknown' }) {
         const p = Math.max(0, Math.min(150, fillRatio));
         const needle = Math.max(0, Math.min(150, needleRatio));
         const engineTone = healthConsoleTone(riverwatch.calc.enginePowerScore, [100, 95, 85, 70]);
@@ -2674,6 +2779,10 @@
         c.fillRect(0, 0, 400, 370);
         txt("Engine Power", 15, 31, 17, white, "left", 700);
         txt(review ? "REVIEW   " + review : "", 385, 30, 11, muted, "right");
+        // Shift and scale only the dial; keep the title and the three CAGR columns unchanged.
+        c.save();
+        c.translate(-22, 10);
+        c.scale(.86, .86);
         arc(0, 150, 135, "#27404f", 1);
         arc(0, 150, 116, "#173443", 9);
         arc(100, 150, 126, "#56ecb483", 2);
@@ -2744,6 +2853,8 @@
             "center",
             700,
         );
+        c.restore();
+        drawEngineFuel(c, fuel, phase);
         path(
             [
                 [23, 291],
@@ -2825,14 +2936,17 @@
             card.style.removeProperty("padding");
             card.append(gauge);
         }
+        const fuel = calculateEngineFuelState();
+        const fuelLabel = fuel.remaining === null ? "Fuel data unavailable" :
+            `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
         gauge.setAttribute(
             "aria-label",
-            `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p`,
+            `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}`,
         );
         let lastFrame = [0, ratio, ratio, 0, ratio];
         const paint = (phase, needle, display, strength = 0, trail = needle) => {
             lastFrame = [phase, needle, display, strength, trail];
-            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, display, strength, trail);
+            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, display, strength, trail, fuel);
         };
         gauge.rwRepaint = () => paint(...lastFrame);
         const jitter = createEngineNeedleMotion();
@@ -5497,7 +5611,7 @@ const rwWords = new Map(Object.entries({
     "Dashboard":"대시보드","Boatyard":"보트야드","Logbook":"로그북","RiverWatch navigation":"RiverWatch 페이지 이동",
     "Health Matrix":"항해 상태","Expand":"펼치기","Collapse":"접기","Tap to inspect":"상세 보기","Voyage Health":"항해 상태","River Health":"항해 환경","Boat Health":"선체 상태",
     "Current Value":"현재 평가액","Expected Value":"기대 평가액","Target Value":"목표 평가액","Target Gap":"목표 차이","TIME LEFT":"남은 시간","ETA":"예상 도착",
-    "ENGINE POWER":"엔진 출력","FUEL SUPPLY":"연료 공급","TRIM BALANCE":"자산 균형","RIVER FIT":"환경 적합성","Target level":"목표 수준","│ Target level":"│ 목표 수준",
+    "ENGINE POWER":"엔진 출력","FUEL":"연료","FUEL SUPPLY":"연료 공급","TRIM BALANCE":"자산 균형","RIVER FIT":"환경 적합성","Target level":"목표 수준","│ Target level":"│ 목표 수준",
     "Captain's Bridge":"선장의 함교","Captain's Note":"선장의 메모","Captain's Order":"선장의 지시","Loading captain note...":"선장 메모 로딩 중...","Loading order rationale...":"지시 사유 로딩 중...",
     "RIVER":"환경","BOAT":"선체","VOYAGE":"항해",
     "Engine Power":"엔진 출력","POWER RATIO":"출력 비율","REVIEW":"검토","TARGET":"목표","ON TARGET":"목표 일치","ABOVE TARGET":"목표 초과","BELOW TARGET":"목표 미달","Expected CAGR":"기대 CAGR","Required CAGR":"필요 CAGR","CAGR Gap":"CAGR 차이",
