@@ -179,6 +179,8 @@
     function runCalculationEngines() {
         calculateRiverHealth();
         calculatePortfolioPosition();
+        // Recompute from the same fleet-wide Hub snapshot used by Voyage Health.
+        riverwatch.calc.requiredCAGR = calculateRequiredCAGR();
         calculateBoatHealth();
         calculateVoyageHealth();
         calculateVoyagePhase();
@@ -375,13 +377,14 @@
         const exposure = calculateBoatExposure(holdings);
         const riverFit = calculateRiverSuitability();
         const expectedCAGR = toFiniteNumber((riverwatch.manualConfig || {}).expectedCAGR);
-        const requiredCAGR = toFiniteNumber((riverwatch.manualConfig || {}).requiredCAGR);
+        const requiredCAGR = riverwatch.calc.requiredCAGR;
         const enginePowerRatio = Number.isFinite(expectedCAGR) && expectedCAGR >= 0
             && Number.isFinite(requiredCAGR) && requiredCAGR > 0
             ? (expectedCAGR / requiredCAGR) * 100
             : null;
-        const enginePowerScore = scoreEnginePower(enginePowerRatio);
-        riverwatch.calc.requiredCAGR = Number.isFinite(requiredCAGR) && requiredCAGR > 0 ? requiredCAGR : null;
+        // No positive growth is required if the scheduled contributions alone meet the target.
+        const enginePowerScore = requiredCAGR === 0 && Number.isFinite(expectedCAGR) && expectedCAGR >= 0
+            ? 100 : scoreEnginePower(enginePowerRatio);
         riverwatch.calc.enginePower = enginePowerRatio;
         const fuelSupply = calculateFuelSupply();
 
@@ -611,8 +614,8 @@
     }
 
     function scoreEnginePower(ratio) {
-        if (!Number.isFinite(Number(ratio))) return null;
-        const value = Number(ratio);
+        if (!Number.isFinite(ratio)) return null;
+        const value = ratio;
         if (value >= 100) return 100;
         if (value >= 95) return 95;
         if (value >= 90) return 85;
@@ -1098,13 +1101,7 @@
         riverwatch.calc.voyagePhase = phase;
         riverwatch.calc.extraTimeRequired = calculateExtraTimeRequired();
         riverwatch.calc.requiredMonthlyContribution = calculateRequiredMonthlyContribution();
-        const requiredCAGR = toFiniteNumber((riverwatch.manualConfig || {}).requiredCAGR);
-        const expectedCAGR = toFiniteNumber((riverwatch.manualConfig || {}).expectedCAGR);
-        riverwatch.calc.requiredCAGR = Number.isFinite(requiredCAGR) && requiredCAGR > 0 ? requiredCAGR : null;
-        riverwatch.calc.enginePower = Number.isFinite(expectedCAGR) && expectedCAGR >= 0
-            && Number.isFinite(requiredCAGR) && requiredCAGR > 0
-            ? (expectedCAGR / requiredCAGR) * 100
-            : null;
+        // Required CAGR and engine power are already calculated by the boat health engine.
     }
 
     function getVoyagePhase() {
@@ -1223,30 +1220,30 @@
         return gap / annuityFactor;
     }
 
-    // Legacy internal solver retained for reference; ENGINE POWER uses VOYAGE_PLAN!B11.
+    // Required CAGR in percentage points: solve against the existing voyage projection,
+    // using Hub-derived current fleet value and the unchanged regular monthly refuel plan.
     function calculateRequiredCAGR() {
         const config = riverwatch.manualConfig || {};
-        const target = Number(config.openSeaTargetKRW ?? riverwatch.calc.openSeaTarget ?? 0);
-        const current = Number(riverwatch.calc.currentPosition ?? 0);
-        const monthlyContribution = Number(config.monthlyContributionKRW ?? 0);
-        const years = Number(riverwatch.calc.remainingYears ?? 0);
-        const months = Math.round(years * 12);
-
-        if (!target || current >= target) return 0;
-        if (months <= 0) return null;
-
-        let low = 0;
-        let high = 0.50;
-
-        for (let i = 0; i < 80; i += 1) {
+        const target = toFiniteNumber(config.openSeaTargetKRW);
+        const current = toFiniteNumber(riverwatch.calc.currentPosition);
+        const monthly = toFiniteNumber(config.monthlyContributionKRW);
+        const years = calculateRemainingYears(config.targetDate);
+        if (![target, current, monthly, years].every(Number.isFinite)
+            || target <= 0 || current < 0 || monthly < 0 || years < 0) return null;
+        const holdings = riverwatch.portfolio || [];
+        if (holdings.some(h => Number(h.quantity ?? h.shares ?? 0) > 0 &&
+            (!(getMarketPriceUSD(h.holdingTicker || h.ticker) > 0) || !(Number(riverwatch.auto.usdkrw) > 0)))) return null;
+        if (projectFutureValue(current, monthly, 0, years) >= target) return 0;
+        if (years <= 0) return null;
+        let low = 0, high = 0.5;
+        while (projectFutureValue(current, monthly, high, years) < target && high < 1024) high *= 2;
+        if (projectFutureValue(current, monthly, high, years) < target) return null;
+        for (let i = 0; i < 80; i++) {
             const mid = (low + high) / 2;
-            const projected = projectFutureValue(current, monthlyContribution, mid, years);
-            if (projected >= target) high = mid;
+            if (projectFutureValue(current, monthly, mid, years) >= target) high = mid;
             else low = mid;
         }
-
-        if (high >= 0.499) return null;
-        return high;
+        return high * 100;
     }
 
     function formatBrentPrice(price) {
@@ -2625,8 +2622,10 @@
         return amount > 0 ? "is-profit" : "is-loss";
     }
 
-    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0) {
-        const p = Math.max(0, Math.min(150, ratio));
+    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio) {
+        const p = Math.max(0, Math.min(150, fillRatio));
+        const needle = Math.max(0, Math.min(150, needleRatio));
+        const engineTone = healthConsoleTone(riverwatch.calc.enginePowerScore, [100, 95, 85, 70]);
         const c = cv.getContext("2d"),
             pi = Math.PI,
             X = 200,
@@ -2690,18 +2689,18 @@
                 txt(String(n), pt(n, 98)[0], pt(n, 98)[1] + 4, 12.1, n === 100 ? "#93ffd0" : "#acc7d6", "center", 600);
         }
         let g = c.createLinearGradient(83, 190, 310, 190);
-        g.addColorStop(0, "#0763a3");
-        g.addColorStop(0.45, "#0dc7ec");
-        g.addColorStop(1, ratio >= 100 ? "#58fbc1" : "#78faff");
+        g.addColorStop(0, engineTone + "88");
+        g.addColorStop(0.45, engineTone);
+        g.addColorStop(1, engineTone);
         c.shadowBlur = 15;
-        c.shadowColor = "#00cfff77";
+        c.shadowColor = engineTone + "77";
         arc(0, p, 116, g, 8);
         // Light travels only within the actual filled arc.
         if (phase && p > 0) {
             const head = (phase * 44) % (p + 22);
             const lo = Math.max(0, head - 22), hi = Math.min(p, head);
             if (hi > lo) {
-                arc(lo, hi, 116, "#81eefa", 8);
+                arc(lo, hi, 116, engineTone, 8);
                 if(hi>Math.max(lo,head-7))arc(Math.max(lo,head-7),hi,116,"#efffff",8);
             }
         }
@@ -2712,8 +2711,8 @@
         path([pt(98.5, 144), pt(101.5, 144), pt(100, 137)], "#8affca", 1, true);
         txt("TARGET", 327, 79, 10.35, "#8affca", "center", 700);
         c.shadowBlur = phase ? 11 + 7 * (1 + Math.sin(phase * 2.5)) : 12;
-        c.shadowColor = cyan;
-        path([pt(p - 1.5, 108), pt(p + 1.5, 108), pt(p, 138)], white, 1, true);
+        c.shadowColor = engineTone;
+        path([pt(needle - 1.5, 108), pt(needle + 1.5, 108), pt(needle, 138)], engineTone, 1, true);
         c.shadowBlur = 0;
         txt("POWER RATIO", X, 165, 11, muted, "center", 600);
         // Center the number and its smaller unit as a single visual group.
@@ -2724,13 +2723,13 @@
         const unitWidth = c.measureText("%").width;
         const ratioLeft = X - (numberWidth + unitGap + unitWidth) / 2;
         txt(ratioText, ratioLeft, 208, 33, white, "left", 700);
-        txt("%", ratioLeft + numberWidth + unitGap, 208, 16, cyan, "left", 600);
+        txt("%", ratioLeft + numberWidth + unitGap, 208, 16, engineTone, "left", 600);
         txt(
             ratio >= 100 ? (ratio === 100 ? "ON TARGET" : "ABOVE TARGET") : "BELOW TARGET",
             X,
             234,
             10,
-            ratio >= 100 ? "#62f2bc" : "#ffbf78",
+            engineTone,
             "center",
             700,
         );
@@ -2765,6 +2764,22 @@
             );
         }
     }
+    function createEngineNeedleMotion(random = Math.random) {
+        let from = 0, to = 0, start = 0, duration = 1.2, hold = 0.4;
+        return phase => {
+            if (phase >= start + duration + hold) {
+                from = to;
+                to = (random() * 2 - 1) * 0.02;
+                start = phase;
+                duration = 0.8 + random() * 1.5;
+                hold = 0.25 + random() * 1.3;
+            }
+            const t = Math.min(1, Math.max(0, (phase - start) / duration));
+            const eased = t * t * (3 - 2 * t);
+            return from + (to - from) * eased;
+        };
+    }
+
     function renderEngineGauge(expected, required, ratio, review) {
         const card = document.querySelector("#boatyardPage .engine-power-hero");
         if (!card) return;
@@ -2794,11 +2809,16 @@
             "aria-label",
             `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p`,
         );
-        const paint = (value, phase = 0) => drawEngineGauge(gauge, value, expected, required, review, phase);
+        const paint = (needle, phase = 0, fill = ratio) =>
+            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, fill);
         gauge.rwRepaint = () => paint(ratio);
-        // Start once the dial is visible, even if layout or the first frame is delayed.
-        gauge.stopSweep = rwAnimateInstrument(gauge, 1600, (progress, phase) =>
-            paint(progress === 1 ? ratio : ratio * (1 - (1 - progress) ** 3), phase), 0.25);
+        const jitter = createEngineNeedleMotion();
+        // Only the needle oscillates after the entry sweep; numbers, score and arc remain true.
+        gauge.stopSweep = rwAnimateInstrument(gauge, 1600, (progress, phase) => {
+            const fill = ratio * (1 - (1 - progress) ** 3);
+            const needle = progress < 1 ? fill : ratio * (1 + jitter(phase));
+            paint(needle, phase, fill);
+        }, 0.25);
     }
 
     // Scope applies only to the Portfolio Overview and its lower holding cards.
@@ -2856,10 +2876,8 @@
         setText("enginePowerReviewDate", enginePowerReviewDate ? `(${enginePowerReviewDate})` : "");
 
         const expectedCagr = toFiniteNumber(manualConfig.expectedCAGR);
-        const requiredCagr = toFiniteNumber(manualConfig.requiredCAGR);
-        const powerRatio = Number.isFinite(expectedCagr) && Number.isFinite(requiredCagr) && requiredCagr > 0
-            ? (expectedCagr / requiredCagr) * 100
-            : null;
+        const requiredCagr = riverwatch.calc.requiredCAGR;
+        const powerRatio = riverwatch.calc.enginePower;
         const cagrGap = Number.isFinite(expectedCagr) && Number.isFinite(requiredCagr)
             ? expectedCagr - requiredCagr
             : null;
