@@ -648,7 +648,7 @@ const RiverWatchMarketEngine = (() => {
     }
 
     async function loadCoreData() {
-        const labels = ["MarketData", "PortfolioConfig", "ControlRules", "Portfolio", "ManualConfig", "RiverCalibration", "VoyagePlan"];
+        const labels = ["MarketData", "PortfolioConfig", "ControlRules", "Portfolio", "ManualConfig", "RiverCalibration"];
 
         try {
             const results = await Promise.allSettled([
@@ -657,8 +657,8 @@ const RiverWatchMarketEngine = (() => {
                 loadControlRules(),
                 loadPortfolio(),
                 loadManualConfig(),
-                loadRiverCalibration(),
-                loadVoyagePlan()
+                loadRiverCalibration()
+                // Required CAGR is now solved from synchronized portfolio and target inputs.
             ]);
 
             const syncStatus = {};
