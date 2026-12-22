@@ -2622,7 +2622,7 @@
         return amount > 0 ? "is-profit" : "is-loss";
     }
 
-    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio) {
+    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio) {
         const p = Math.max(0, Math.min(150, fillRatio));
         const needle = Math.max(0, Math.min(150, needleRatio));
         const engineTone = healthConsoleTone(riverwatch.calc.enginePowerScore, [100, 95, 85, 70]);
@@ -2710,13 +2710,24 @@
         path([pt(100, 108), pt(100, 141)], "#8affca", 2);
         path([pt(98.5, 144), pt(101.5, 144), pt(100, 137)], "#8affca", 1, true);
         txt("TARGET", 327, 79, 10.35, "#8affca", "center", 700);
-        c.shadowBlur = phase ? 11 + 7 * (1 + Math.sin(phase * 2.5)) : 12;
+        // A short directional afterimage and a speed-driven glow, in the actual health grade color.
+        const previous = Math.max(0, Math.min(150, trailRatio));
+        const trail = needle - Math.max(-3, Math.min(3, needle - previous));
+        c.save();
+        if (motion > 0.02 && Math.abs(needle - trail) > 0.12) {
+            c.shadowBlur = 4;
+            c.shadowColor = engineTone;
+            c.globalAlpha = 0.24 * motion;
+            path([pt(trail - 1.1, 110), pt(trail + 1.1, 110), pt(trail, 136)], engineTone, 1, true);
+        }
+        c.globalAlpha = 1;
+        c.shadowBlur = 10 + 15 * motion;
         c.shadowColor = engineTone;
         path([pt(needle - 1.5, 108), pt(needle + 1.5, 108), pt(needle, 138)], engineTone, 1, true);
-        c.shadowBlur = 0;
+        c.restore();
         txt("POWER RATIO", X, 165, 11, muted, "center", 600);
         // Center the number and its smaller unit as a single visual group.
-        const ratioText = needleRatio.toFixed(2), unitGap = 5;
+        const ratioText = displayRatio.toFixed(2), unitGap = 5;
         c.font = '700 33px "DejaVu Sans",sans-serif';
         const numberWidth = Math.min(127, c.measureText(ratioText).width);
         c.font = '600 16px "DejaVu Sans",sans-serif';
@@ -2765,18 +2776,27 @@
         }
     }
     function createEngineNeedleMotion(random = Math.random) {
-        let from = 0, to = 0, start = 0, duration = 1.2, hold = 0.4;
+        // A single normalized, smooth random trajectory for both display amplitudes.
+        let from = 0, to = 0, start = 0, duration = 0;
+        const ease = t => t * t * (3 - 2 * t);
         return phase => {
-            if (phase >= start + duration + hold) {
+            while (phase >= start + duration) {
+                start += duration;
                 from = to;
-                to = (random() * 2 - 1) * 0.02;
-                start = phase;
-                duration = 0.8 + random() * 1.5;
-                hold = 0.25 + random() * 1.3;
+                // Avoid barely perceptible successive targets, without forcing periodic oscillation.
+                const lo = Math.max(-1, from - 0.3), hi = Math.min(1, from + 0.3);
+                const pick = random() * (lo + 1 + 1 - hi);
+                to = pick < lo + 1 ? pick - 1 : hi + pick - (lo + 1);
+                duration = 0.8 + random() * 1.7;
             }
             const t = Math.min(1, Math.max(0, (phase - start) / duration));
-            const eased = t * t * (3 - 2 * t);
-            return from + (to - from) * eased;
+            const earlier = Math.max(0, t - 0.10 / duration);
+            const speed = (to - from) * 6 * t * (1 - t) / duration;
+            return {
+                offset: from + (to - from) * ease(t),
+                trailOffset: from + (to - from) * ease(earlier),
+                strength: Math.min(1, Math.abs(speed) / 1.8),
+            };
         };
     }
 
@@ -2809,15 +2829,26 @@
             "aria-label",
             `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p`,
         );
-        const paint = (needle, phase = 0, fill = ratio) =>
-            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, fill);
-        gauge.rwRepaint = () => paint(ratio);
+        let lastFrame = [0, ratio, ratio, 0, ratio];
+        const paint = (phase, needle, display, strength = 0, trail = needle) => {
+            lastFrame = [phase, needle, display, strength, trail];
+            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, display, strength, trail);
+        };
+        gauge.rwRepaint = () => paint(...lastFrame);
         const jitter = createEngineNeedleMotion();
-        // Needle, active arc and its display ratio share one cosmetic value. The CAGR values, score and status stay true.
-        gauge.stopSweep = rwAnimateInstrument(gauge, 1600, (progress, phase) => {
-            const fill = ratio * (1 - (1 - progress) ** 3);
-            const needle = progress < 1 ? fill : ratio * (1 + jitter(phase));
-            paint(needle, phase, needle);
+        // Cosmetic values only: needle + lit arc ±5%, digital ratio ±2% of the same true ratio.
+        // The CAGR, score, status and accessible label use the unmodified financial values.
+        gauge.stopSweep = rwAnimateInstrument(gauge, 1600, (progress, phase, activeSeconds) => {
+            if (progress < 1) {
+                const fill = ratio * (1 - (1 - progress) ** 3);
+                paint(phase, fill, fill);
+                return;
+            }
+            const { offset, trailOffset, strength } = jitter(activeSeconds);
+            const needle = ratio * (1 + 0.05 * offset);
+            const display = ratio * (1 + 0.02 * offset);
+            const trail = ratio * (1 + 0.05 * trailOffset);
+            paint(phase, needle, display, strength, trail);
         }, 0.25);
     }
 
@@ -5427,7 +5458,7 @@ function rwAnimateInstrument(element, duration, paint, threshold=.15) {
             const step=Math.min(delta,160);elapsed+=step;last=now;
             const progress=Math.min(1,elapsed/duration);
             if(progress===1)phase+=step/1000*(reduced?.matches?.75:1);
-            paint(progress, phase);
+            paint(progress, phase, Math.max(0, elapsed - duration) / 1000);
         }
         frame=requestAnimationFrame(tick);
     }
@@ -5440,7 +5471,7 @@ function rwAnimateInstrument(element, duration, paint, threshold=.15) {
             frame=0;last=null;
         }
     }
-    paint(0,0);
+    paint(0,0,0);
     if(typeof IntersectionObserver!=="undefined"){
         observer=new IntersectionObserver(sync, {threshold:[0,threshold]});
         observer.observe(element);
