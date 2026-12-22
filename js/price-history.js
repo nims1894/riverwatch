@@ -279,16 +279,17 @@
     const pts=(r,i)=>[100+49*r*Math.sin(2*Math.PI*i/5),153-49*r*Math.cos(2*Math.PI*i/5)];
     const poly=rs=>{c.beginPath();rs.forEach((r,i)=>{const [x,y]=pts(r,i);i?c.lineTo(x,y):c.moveTo(x,y);});c.closePath();};
     for(const r of [.2,.4,.6,.8,1]){poly([r,r,r,r,r]);c.strokeStyle="#476579";c.lineWidth=.55;c.stroke();}
-    for(let i=0;i<5;i++){const [x,y]=pts(1,i);c.beginPath();c.moveTo(100,150);c.lineTo(x,y);c.strokeStyle="#476579";c.stroke();}
+    for(let i=0;i<5;i++){const [x,y]=pts(1,i);c.beginPath();c.moveTo(100,153);c.lineTo(x,y);c.strokeStyle="#476579";c.stroke();}
     const scores=rating?.axes.map(a=>a.score)||[null,null,null,null,null];
     if(scores.every(Number.isFinite)){poly(scores.map(v=>v/100));c.fillStyle=ink+"35";c.fill();c.strokeStyle=ink;c.lineWidth=1.8;c.stroke();}
-    else{for(let i=0;i<5;i++){const j=(i+1)%5;if(scores[i]==null||scores[j]==null)continue;const a=pts(scores[i]/100,i),b=pts(scores[j]/100,j);c.beginPath();c.moveTo(...a);c.lineTo(...b);c.strokeStyle=ink;c.lineWidth=1.6;c.stroke();}}
+    else{const known=scores.map((v,i)=>Number.isFinite(v)?i:null).filter(i=>i!==null);if(known.length>=2){for(let k=0;k<known.length;k++){if(known.length===2&&k===1)break;const i=known[k],j=known[(k+1)%known.length],gap=(j-i+5)%5!==1;const a=pts(scores[i]/100,i),b=pts(scores[j]/100,j);c.save();c.setLineDash(gap?[3,3]:[]);c.strokeStyle=gap?"#8297aa":ink;c.lineWidth=gap?1.1:1.8;c.beginPath();c.moveTo(...a);c.lineTo(...b);c.stroke();c.restore();}}}
     scores.forEach((v,i)=>{if(v==null)return;const [x,y]=pts(v/100,i);c.beginPath();c.arc(x,y,2.4,0,Math.PI*2);c.fillStyle=ink;c.fill();});
     const positions=[[100,89],[174,124],[151,204],[49,204],[26,124]];
-    scores.forEach((v,i)=>{const [x,y]=positions[i];text(axisLabels()[i][0],x,y,9,"#a7c5d5",600,"center",48);text(v==null?"—":String(Math.round(v)),x,y+13,13,ink,700,"center",41);});
+    scores.forEach((v,i)=>{const [x,y]=positions[i];text(axisLabels()[i][0],x,y,9,"#a7c5d5",600,"center",48);text(v==null?"N/A":String(Math.round(v)),x,y+13,v==null?10:13,v==null?"#8297aa":ink,700,"center",41);});
     const status=rating?.available?tr("PRICE-ONLY · PROVISIONAL","가격 기준 · 잠정평가"):tr("INSUFFICIENT HISTORY","평가 데이터 부족");
-    text(status,100,235,9,"#d4b68a",700,"center",176);
-    text(rating?.asOf?rating.asOf+" · "+rating.available+"/3 "+tr("PERIODS","기간"):unavailable(row),100,250,9,"#9ab9cb",500,"center",174);
+    const knownCount=scores.filter(Number.isFinite).length;
+    text(knownCount>0&&knownCount<5?tr("INCOMPLETE · DASHED LINK","미평가 · 점선 연결"):status,100,235,9,"#d4b68a",700,"center",176);
+    text(rating?.asOf?rating.asOf+" · "+rating.available+"/3 "+tr("PERIODS","기간")+" · "+knownCount+"/5 "+tr("AXES","항목"):unavailable(row),100,250,9,"#9ab9cb",500,"center",174);
     if(warning(row))text(tr("LAST VALID DATA","마지막 정상 데이터"),100,260,8,"#e6b578",600,"center");
     c.restore();
   }
@@ -338,6 +339,9 @@
     if(symbol)title.append(symbol);
     const name=document.createElement("span");name.className="rw-history-name";name.textContent=row.name;title.append(name);
     const head=document.createElement("div");head.className="rw-history-head";head.append(title);
+    const viewTabs=document.createElement("div");viewTabs.className="rw-history-view-tabs";viewTabs.setAttribute("role","tablist");viewTabs.setAttribute("aria-label",tr("Detail view","상세 보기"));
+    const chartTab=document.createElement("button");chartTab.type="button";chartTab.textContent=tr("CHART","차트");chartTab.id="rw-detail-chart-tab";chartTab.setAttribute("role","tab");chartTab.setAttribute("aria-controls","rw-detail-chart");
+    const ratingTab=document.createElement("button");ratingTab.type="button";ratingTab.textContent=tr("ENGINE RATING","엔진 평가");ratingTab.id="rw-detail-rating-tab";ratingTab.setAttribute("role","tab");ratingTab.setAttribute("aria-controls","rw-detail-rating");viewTabs.append(chartTab,ratingTab);head.append(viewTabs);
     const exit=document.createElement("button");exit.type="button";exit.className="rw-history-close";exit.textContent="×";exit.setAttribute("aria-label",tr("Close chart","차트 닫기"));exit.onclick=()=>close(true);head.append(exit);
     const note=document.createElement("p");note.className="rw-history-note";
     const tabs=document.createElement("div");tabs.className="rw-history-periods";
@@ -397,7 +401,7 @@
     };
     const redraw=()=>{
       if(!dialog?.isConnected)return;
-      renderRatingPanel(ratingPanel,selectedRatingRow);
+      if(activeView==="rating"){renderRatingPanel(ratingPanel,selectedRatingRow);return;}
       const tickers=getTickers(row),candle=tickers.length===1?buildCandleSeries(tickers[0],period):null;
       series=preference==="candle"&&candle?candle:buildSeries(source,tickers,period)||candle;
       const isCandle=!!series?.candles;modes.hidden=tickers.length!==1;legend.hidden=!isCandle;candleMode.disabled=!candle;
@@ -432,7 +436,13 @@
     lowBox.button.onclick=()=>jumpTo(extremesData?.lowIndex);
     range.oninput=()=>renderPoint(Number(range.value));
     canvas.onclick=e=>{if(!series)return;const r=canvas.getBoundingClientRect();const i=Math.max(0,Math.min(series.dates.length-1,(series.candles?Math.floor(((e.clientX-r.left)*360/r.width-8)/300*series.dates.length):Math.round(((e.clientX-r.left)*360/r.width-8)/300*(series.dates.length-1)))));range.value=String(i);renderPoint(i);};
-    dialog.append(head,note,result,extremes,tabs,modes,canvas,range,details,ratingPicker,ratingPanel);
+    const chartView=document.createElement("section");chartView.id="rw-detail-chart";chartView.className="rw-history-view rw-chart-view";chartView.setAttribute("role","tabpanel");chartView.setAttribute("aria-labelledby",chartTab.id);chartView.append(note,result,extremes,tabs,modes,canvas,range,details);
+    const ratingView=document.createElement("section");ratingView.id="rw-detail-rating";ratingView.className="rw-history-view rw-engine-view";ratingView.setAttribute("role","tabpanel");ratingView.setAttribute("aria-labelledby",ratingTab.id);ratingView.append(ratingPicker,ratingPanel);
+    let activeView="chart";
+    function selectView(view){activeView=view;chartView.hidden=view!=="chart";ratingView.hidden=view!=="rating";chartTab.setAttribute("aria-selected",String(view==="chart"));ratingTab.setAttribute("aria-selected",String(view==="rating"));if(dialog?.isConnected){dialog.scrollTop=0;redraw();}}
+    chartTab.onclick=()=>selectView("chart");ratingTab.onclick=()=>selectView("rating");
+    viewTabs.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"||e.key==="Home"||e.key==="End"){e.preventDefault();const v=e.key==="Home"?"chart":e.key==="End"?"rating":activeView==="chart"?"rating":"chart";selectView(v);(v==="chart"?chartTab:ratingTab).focus();}});
+    dialog.append(head,chartView,ratingView);selectView("chart");
     document.body.append(dialog);const current=dialog;
     current.addEventListener("close",()=>{if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);});
     current.addEventListener("cancel",e=>{e.preventDefault();close(true);});

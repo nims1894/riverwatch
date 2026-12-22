@@ -141,3 +141,23 @@ html.rw-history-scroll-lock body{position:fixed!important;top:var(--rw-history-s
 .rw-rating-table th,.rw-rating-table td{padding:8px 3px;border-bottom:1px solid #2a4356;text-align:right;overflow-wrap:anywhere}
 .rw-rating-table th:first-child{text-align:left;width:40%;font-weight:500;color:#b6cbd9}
 .rw-rating-table thead th{font-weight:700;color:#91d8e5}.rw-rating-table td{font-weight:600}
+
+/* Detail chart and rating are separate panels. Prevent the flex sheet from collapsing canvas. */
+.rw-history-dialog .rw-history-head{gap:6px}
+.rw-history-dialog .rw-history-head h2{flex:1 1 0;min-width:0;font-size:clamp(13px,4vw,18px);gap:4px}
+.rw-history-dialog .rw-history-symbol{flex-basis:1.15em;width:1.15em;height:1.15em}
+.rw-history-view-tabs{display:flex;flex:0 0 auto;align-items:center;gap:3px}
+.rw-history-view-tabs button{box-sizing:border-box;background:#102337;border:1px solid #37566a;border-radius:5px;color:#b4ccd9;font-size:10px;font-weight:650;white-space:nowrap;padding:5px 6px;min-height:32px;line-height:1.1}
+.rw-history-view-tabs button[aria-selected=true]{color:var(--rw-history-accent,#71d8ed);background:#244456;border-color:var(--rw-history-accent,#71d8ed)}
+.rw-history-view{display:flex;flex:0 0 auto;min-width:0;flex-direction:column;gap:5px}
+.rw-history-view[hidden]{display:none!important}
+.rw-history-view>*{flex-shrink:0}
+.rw-history-dialog .rw-chart-view .rw-history-plot{display:block;flex:none;width:100%;height:auto;max-width:100%;max-height:min(42dvh,340px);min-height:110px;object-fit:contain;margin:0 auto}
+.rw-history-dialog .rw-chart-view .rw-history-plot[hidden]{display:none!important}
+.rw-history-toggle{display:grid;grid-template-columns:repeat(2,1fr);width:110px;flex-shrink:0;gap:3px}
+.rw-history-dialog .rw-history-toggle button{box-sizing:border-box;min-width:0;width:100%;height:28px;min-height:28px;padding:4px 2px;text-align:center}
+.rw-engine-view .rw-rating-panel{margin:0;padding:6px 0 0;border-top:0}
+.rw-engine-view .rw-rating-picker{margin:4px 0}
+@media(max-width:350px){.rw-history-view-tabs button{font-size:9px;padding-inline:4px}.rw-history-dialog .rw-history-head{gap:4px}.rw-history-dialog .rw-history-close{flex-basis:32px;width:32px;min-width:32px;height:32px;min-height:32px}}
+@media(max-height:660px){.rw-history-dialog .rw-chart-view .rw-history-plot{max-height:36dvh}}
+@media(max-height:500px){.rw-history-dialog .rw-chart-view .rw-history-plot{max-height:30dvh;min-height:95px}}
