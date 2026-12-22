@@ -125,3 +125,19 @@ html.rw-history-scroll-lock body{position:fixed!important;top:var(--rw-history-s
 @media(max-height:500px){.rw-history-dialog .rw-history-plot{max-height:30dvh;min-height:95px;}.rw-history-dialog .rw-history-close{height:32px;width:32px;min-height:32px;min-width:32px;flex-basis:32px;}}
 
 .rw-history-dialog .rw-history-plot{width:auto;max-width:100%;min-height:0;}
+
+/* Engine rating lives in the existing details sheet; the original front and flip are untouched. */
+.rw-rating-picker{width:100%;margin:16px 0 0;padding:9px 12px;min-height:42px;box-sizing:border-box;color:#d9edf8;background:#102337;border:1px solid #426477;border-radius:8px;font:inherit}
+.rw-rating-picker[hidden]{display:none}
+.rw-rating-panel{margin:16px 0 0;padding:14px 0 0;border-top:1px solid #426477;font-variant-numeric:tabular-nums}
+.rw-rating-panel h3{font-size:16px;color:#dceefa;margin:0 0 10px;letter-spacing:.04em}
+.rw-rating-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;border:1px solid var(--rating-ink);padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--rating-ink) 9%,#091624);color:var(--rating-ink)}
+.rw-rating-banner strong{font-size:22px}.rw-rating-banner small{font-size:11px;letter-spacing:.04em}
+.rw-rating-panel p{color:#a9c2d2;font-size:12px;line-height:1.5;margin:8px 0}
+.rw-rating-axes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px}
+.rw-rating-axes>div{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:7px 8px;background:#12263a;border:1px solid #2c4a60;border-radius:6px}
+.rw-rating-axes span{font-size:12px;color:#b8ccd9}.rw-rating-axes strong{font-size:15px;color:#89e3e9}
+.rw-rating-table{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:10px;color:#d8ecf5;font-size:13px}
+.rw-rating-table th,.rw-rating-table td{padding:8px 3px;border-bottom:1px solid #2a4356;text-align:right;overflow-wrap:anywhere}
+.rw-rating-table th:first-child{text-align:left;width:40%;font-weight:500;color:#b6cbd9}
+.rw-rating-table thead th{font-weight:700;color:#91d8e5}.rw-rating-table td{font-weight:600}

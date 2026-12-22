@@ -43,7 +43,7 @@
             const d=new Date(date+"T00:00:00Z");if(!Number.isFinite(+d)||dateKey(d)!==date||date>dateKey(new Date(now)))continue;
             rows.set(date,close);
           }
-          if(rows.size)source.set(ticker,rows);
+          if(rows.size){source.set(ticker,rows);ratingCache.clear();}
           const bars=new Map();
           for(const pair of (Array.isArray(item.ohlc)?item.ohlc:[])){
             if(Array.isArray(pair)&&validBar(pair[0],pair[1])&&pair[0]<=dateKey(new Date(now)))bars.set(pair[0],pair[1]);
@@ -181,8 +181,8 @@
     return {highIndex,lowIndex,high:series.values[highIndex],low:series.values[lowIndex],highDate:series.dates[highIndex],lowDate:series.dates[lowIndex]};
   }
   async function load(row,onCache) {
-    const tickers=getTickers(row), rev=generation;
-    if(!tickers.length || !window.RWSecure?.isActive())return;
+    const members=getTickers(row), tickers=[...new Set([...members,"SPYM"])], rev=generation;
+    if(!members.length || !window.RWSecure?.isActive())return;
     await hydrate();
     if(generation!==rev||!window.RWSecure?.isActive())return;
     if(typeof onCache==="function")onCache();
@@ -205,7 +205,7 @@
           if(map?.size){
             const previous=source.get(ticker)||new Map();
             map.forEach((v,d)=>previous.set(d,v));
-            source.set(ticker,previous);
+            source.set(ticker,previous);ratingCache.clear();
             updated.set(ticker,received);
             failures.delete(ticker);
           }else{failures.set(ticker,received);}
@@ -252,33 +252,61 @@
     c.strokeStyle=accent;c.lineWidth=2.1;c.lineJoin="round";c.stroke();
     return {point,lo,hi};
   }
+  const ratingCache=new Map();
+  const gradeColors={S:"#ffe194",A:"#cb9aff",B:"#72dced",C:"#9bc8b3",D:"#b6bfce","—":"#8297aa"};
+  const axisLabels=()=>[["PWR",tr("Power","출력")],["EFF",tr("Efficiency","효율")],["STB",tr("Stability","안정성")],["DUR",tr("Durability","내구성")],["REC",tr("Recovery","회복력")]];
+  function ratingFor(row){
+    const tickers=getTickers(row),key=tickers.join("|");
+    if(ratingCache.has(key))return ratingCache.get(key);
+    const series=buildSeries(source,tickers,"ALL"),result=window.RWEngineRating?.evaluate(series,source.get("SPYM"))||null;
+    if(result)ratingCache.set(key,result);return result;
+  }
   function drawBack(cv,row,period="3M") {
     const c=cv.getContext("2d");c.setTransform(3,0,0,3,0,0);c.clearRect(0,0,200,270);
     c.save();c.beginPath();c.roundRect(1,1,198,268,13);c.clip();
-    const accent=accentFor(row);
+    const accent=accentFor(row),rating=ratingFor(row),grade=rating?.grade||"—",ink=gradeColors[grade];
     const g=c.createLinearGradient(0,0,180,230);g.addColorStop(0,"#122437");g.addColorStop(.5,"#07101e");g.addColorStop(1,"#0c1c2c");c.fillStyle=g;c.fillRect(0,0,200,270);
-    const aura=c.createRadialGradient(100,81,1,100,81,111);aura.addColorStop(0,accent+"32");aura.addColorStop(1,accent+"00");c.fillStyle=aura;c.fillRect(0,0,200,160);
-    c.strokeStyle=accent+"30";c.lineWidth=.6;for(let j=-120;j<240;j+=10){c.beginPath();c.moveTo(j,0);c.lineTo(j+72,72);c.stroke();}
-    c.beginPath();c.roundRect(7,7,186,256,10);c.strokeStyle=accent+"60";c.lineWidth=1;c.stroke();
-    c.beginPath();c.roundRect(1,1,198,268,13);c.strokeStyle=accent;c.lineWidth=1.5;c.stroke();
+    const aura=c.createRadialGradient(100,110,1,100,110,114);aura.addColorStop(0,ink+"28");aura.addColorStop(1,ink+"00");c.fillStyle=aura;c.fillRect(0,0,200,235);
+    c.strokeStyle=accent+"28";c.lineWidth=.6;for(let j=-120;j<240;j+=10){c.beginPath();c.moveTo(j,0);c.lineTo(j+72,72);c.stroke();}
+    c.beginPath();c.roundRect(7,7,186,256,10);c.strokeStyle=ink+"70";c.lineWidth=1;c.stroke();
+    c.beginPath();c.roundRect(1,1,198,268,13);c.strokeStyle=ink;c.lineWidth=grade==="S"?2:1.5;c.stroke();
     const text=(s,x,y,size,color,weight=500,align="left",max=174)=>{c.font=weight+" "+size+"px system-ui,sans-serif";c.fillStyle=color;c.textAlign=align;c.fillText(s,x,y,max);};
-    const tickers=getTickers(row),ohlc=tickers.length===1?buildCandleSeries(tickers[0],"1M"):null,series=ohlc||buildSeries(source,tickers,period);
-    text(String(row.name),15,31,19,"#e9f7ff",700,"left",128);
-    text(tickers.length>1?tr("EQUAL-WEIGHT INDEX","동일 비중 지수"):ohlc?tr("DAILY CANDLE · USD","일봉 캔들 · USD"):tr("DAILY CLOSE · USD","일별 종가 · USD"),15,50,10,"#9ab9cb",600);
-    text(ohlc?"1M":period,15,72,11,"#87b8cf",700);
-    if(series&&(warning(row)||ohlc&&candleWarning.has(tickers[0])))text(tr("LAST DATA","기존 데이터"),185,72,10,"#e6b578",600,"right");
-    if(series){
-      text(percent(series.change),15,102,24,series.change>=0?"#ff939b":"#82b9ff",700);
-      if(ohlc)drawCandles(c,series,15,115,170,102,{compact:true});else drawPlot(c,series,15,115,170,102,false,accent);
-      text(series.dates[0].slice(5),15,232,10,"#9ab9cb");
-      text(series.dates.at(-1).slice(5),185,232,10,"#9ab9cb",500,"right");
-      text(number(series.values.at(-1)),15,252,14,"#e9f7ff",700);
-      text(series.group?"BASE 100":"USD",185,251,10,"#9ab9cb",500,"right");
-    }else{
-      text(unavailable(row),100,140,13,"#a9c6d7",600,"center");
-      text(tr("Tap to return","터치하여 돌아가기"),100,160,10,"#7ea3b8",500,"center");
-    }
+    text(String(row.name),15,29,18,"#e9f7ff",700,"left",127);
+    text(tr("ENGINE RATING","엔진 성능평가"),15,45,9,"#9ab9cb",600);
+    c.beginPath();c.roundRect(15,53,35,27,5);c.fillStyle=ink+"22";c.fill();c.strokeStyle=ink;c.stroke();
+    text(grade,32.5,72,19,ink,800,"center",31);
+    text(rating?.total!=null?rating.total.toFixed(1)+" / 100":"— / 100",58,72,17,ink,700,"left",125);
+    const pts=(r,i)=>[100+49*r*Math.sin(2*Math.PI*i/5),153-49*r*Math.cos(2*Math.PI*i/5)];
+    const poly=rs=>{c.beginPath();rs.forEach((r,i)=>{const [x,y]=pts(r,i);i?c.lineTo(x,y):c.moveTo(x,y);});c.closePath();};
+    for(const r of [.2,.4,.6,.8,1]){poly([r,r,r,r,r]);c.strokeStyle="#476579";c.lineWidth=.55;c.stroke();}
+    for(let i=0;i<5;i++){const [x,y]=pts(1,i);c.beginPath();c.moveTo(100,150);c.lineTo(x,y);c.strokeStyle="#476579";c.stroke();}
+    const scores=rating?.axes.map(a=>a.score)||[null,null,null,null,null];
+    if(scores.every(Number.isFinite)){poly(scores.map(v=>v/100));c.fillStyle=ink+"35";c.fill();c.strokeStyle=ink;c.lineWidth=1.8;c.stroke();}
+    else{for(let i=0;i<5;i++){const j=(i+1)%5;if(scores[i]==null||scores[j]==null)continue;const a=pts(scores[i]/100,i),b=pts(scores[j]/100,j);c.beginPath();c.moveTo(...a);c.lineTo(...b);c.strokeStyle=ink;c.lineWidth=1.6;c.stroke();}}
+    scores.forEach((v,i)=>{if(v==null)return;const [x,y]=pts(v/100,i);c.beginPath();c.arc(x,y,2.4,0,Math.PI*2);c.fillStyle=ink;c.fill();});
+    const positions=[[100,89],[174,124],[151,204],[49,204],[26,124]];
+    scores.forEach((v,i)=>{const [x,y]=positions[i];text(axisLabels()[i][0],x,y,9,"#a7c5d5",600,"center",48);text(v==null?"—":String(Math.round(v)),x,y+13,13,ink,700,"center",41);});
+    const status=rating?.available?tr("PRICE-ONLY · PROVISIONAL","가격 기준 · 잠정평가"):tr("INSUFFICIENT HISTORY","평가 데이터 부족");
+    text(status,100,235,9,"#d4b68a",700,"center",176);
+    text(rating?.asOf?rating.asOf+" · "+rating.available+"/3 "+tr("PERIODS","기간"):unavailable(row),100,250,9,"#9ab9cb",500,"center",174);
+    if(warning(row))text(tr("LAST VALID DATA","마지막 정상 데이터"),100,260,8,"#e6b578",600,"center");
     c.restore();
+  }
+  function renderRatingPanel(panel,row){
+    const rating=ratingFor(row),labels=axisLabels(),fmt=(v,p=false)=>v==null?"—":v.toFixed(2)+(p?"%":"");
+    panel.replaceChildren();
+    const title=document.createElement("h3");title.textContent=tr("ENGINE RATING","엔진 성능평가");panel.append(title);
+    const badge=document.createElement("div");badge.className="rw-rating-banner";badge.style.setProperty("--rating-ink",gradeColors[rating?.grade||"—"]);const rank=document.createElement("strong");rank.textContent=(rating?.grade||"—")+"  "+(rating?.total==null?"—":rating.total.toFixed(1))+" / 100";const sub=document.createElement("small");sub.textContent=tr("PRICE-ONLY · PROVISIONAL","가격 기준 · 잠정평가");badge.append(rank,sub);panel.append(badge);
+    const note=document.createElement("p");note.textContent=tr("USD close only · dividends excluded · split adjustment unverified · 0% reference for efficiency. Not a forecast or an official rating.","USD 종가 기준 · 배당 미포함 · 분할 보정 미확인 · 효율 기준금리 0%. 미래 전망 또는 공식 등급이 아닙니다.");panel.append(note);
+    if(rating?.asOf){const d=document.createElement("p");d.textContent=rating.asOf+" · "+rating.available+"/3 "+tr("periods · benchmark SPYM","기간 · 벤치마크 SPYM");panel.append(d);}
+    const grid=document.createElement("div");grid.className="rw-rating-axes";
+    (rating?.axes||[]).forEach((axis,i)=>{const item=document.createElement("div");const label=document.createElement("span");label.textContent=labels[i][1]+" · "+Math.round(axis.weight*100)+"%";const val=document.createElement("strong");val.textContent=axis.score==null?"—":axis.score.toFixed(1);item.append(label,val);grid.append(item);});panel.append(grid);
+    const explanation=document.createElement("p");explanation.textContent=tr("1Y / 3Y / 5Y scores weighted 15 / 35 / 50%. Missing periods and untested recovery excluded; an open drawdown uses elapsed duration only.","1년/3년/5년 15/35/50% 가중. 기간 부족·미검증 회복은 제외하고 진행 중인 낙폭은 경과기간만 반영합니다.");panel.append(explanation);
+    const t=document.createElement("table");t.className="rw-rating-table";const head=t.createTHead().insertRow();for(const s of [tr("Metric","지표"),"1Y","3Y","5Y"]){const th=document.createElement("th");th.scope="col";th.textContent=s;head.append(th);}
+    const body=t.createTBody();const fields=[[tr("CAGR","연복리 수익률"),"cagr",true],[tr("Avg. monthly","월평균 수익률"),"monthly",true],[tr("Volatility","연환산 변동성"),"vol",true],[tr("Downside deviation","하방편차"),"downside",true],["MDD","mdd",true],[tr("Sharpe (0% ref.)","샤프 (0% 기준)"),"sharpe0"],[tr("Sortino (0% target)","소티노 (목표 0%)"),"sortino0"],["Calmar","calmar"],[tr("Recovery (days)","회복 기간 (거래일)"),"recovery"],[tr("Correlation","상관계수"),"correlation"],["Beta","beta"],[tr("Tracking error","추적오차"),"tracking",true],[tr("Alpha (0% ref.)","알파 (0% 기준)"),"alpha0",true]];
+    for(const [label,key,p] of fields){const r=body.insertRow();const th=document.createElement("th");th.scope="row";th.textContent=label;r.append(th);for(const m of (rating?.periods||[null,null,null])){const cell=r.insertCell();cell.textContent=key==="recovery"?(m?.recovery==null?"—":String(m.recovery)+(m.ongoing?"+":"")):fmt(m?.[key],p);}}
+    panel.append(t);
+    const foot=document.createElement("p");foot.textContent=tr("S ≥90 · A ≥80 · B ≥65 · C ≥50 · D <50. + = recovery ongoing. Fixed internal score bands, not investment recommendations.","S 90↑ · A 80↑ · B 65↑ · C 50↑ · D 50 미만. +는 회복 진행 중. 내부 절대평가 기준이며 매매 신호가 아닙니다.");panel.append(foot);
   }
   // Native modal dialogs make the background inert, but do not lock document scrolling.
   const scrollOwners=new Set();
@@ -324,6 +352,10 @@
     const highBox=makeExtreme("high",tr("HIGH CLOSE","최고 종가")),lowBox=makeExtreme("low",tr("LOW CLOSE","최저 종가"));
     const canvas=document.createElement("canvas");canvas.className="rw-history-plot";canvas.width=720;canvas.height=380;
     const details=document.createElement("div");details.className="rw-history-details";
+    const ratingPanel=document.createElement("section");ratingPanel.className="rw-rating-panel";
+    const members=getTickers(row);let selectedRatingRow=row;
+    const ratingPicker=document.createElement("select");ratingPicker.className="rw-rating-picker";ratingPicker.setAttribute("aria-label",tr("Rating asset","평가 대상"));
+    if(members.length>1){for(const [value,label] of [["",tr("Group index","그룹 지수")],...members.map(t=>[t,t])]){const op=document.createElement("option");op.value=value;op.textContent=label;ratingPicker.append(op);}ratingPicker.onchange=()=>{selectedRatingRow=ratingPicker.value?{name:ratingPicker.value,historyTickers:[ratingPicker.value]}:row;renderRatingPanel(ratingPanel,selectedRatingRow);};}else ratingPicker.hidden=true;
     const range=document.createElement("input");range.type="range";range.min="0";range.setAttribute("aria-label",tr("Inspect close by date","날짜별 종가 확인"));
     const modes=document.createElement("div");modes.className="rw-history-modes";
     const toggle=document.createElement("div");toggle.className="rw-history-toggle";
@@ -365,6 +397,7 @@
     };
     const redraw=()=>{
       if(!dialog?.isConnected)return;
+      renderRatingPanel(ratingPanel,selectedRatingRow);
       const tickers=getTickers(row),candle=tickers.length===1?buildCandleSeries(tickers[0],period):null;
       series=preference==="candle"&&candle?candle:buildSeries(source,tickers,period)||candle;
       const isCandle=!!series?.candles;modes.hidden=tickers.length!==1;legend.hidden=!isCandle;candleMode.disabled=!candle;
@@ -399,7 +432,7 @@
     lowBox.button.onclick=()=>jumpTo(extremesData?.lowIndex);
     range.oninput=()=>renderPoint(Number(range.value));
     canvas.onclick=e=>{if(!series)return;const r=canvas.getBoundingClientRect();const i=Math.max(0,Math.min(series.dates.length-1,(series.candles?Math.floor(((e.clientX-r.left)*360/r.width-8)/300*series.dates.length):Math.round(((e.clientX-r.left)*360/r.width-8)/300*(series.dates.length-1)))));range.value=String(i);renderPoint(i);};
-    dialog.append(head,note,result,extremes,tabs,modes,canvas,range,details);
+    dialog.append(head,note,result,extremes,tabs,modes,canvas,range,details,ratingPicker,ratingPanel);
     document.body.append(dialog);const current=dialog;
     current.addEventListener("close",()=>{if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);});
     current.addEventListener("cancel",e=>{e.preventDefault();close(true);});
@@ -407,7 +440,7 @@
     lockPageScroll(current);try{current.showModal();}catch(error){if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);throw error;}redraw();load(row,()=>{if(dialog===current)redraw();}).then(()=>{if(dialog===current)redraw();});
   }
   function close(animated=false){const d=dialog;dialog=null;if(!d)return;const finish=()=>{try{if(d.open)d.close();}finally{d.remove();unlockPageScroll(d);}};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
-  function reset(){generation++;source.clear();candles.clear();candleChecked.clear();candleWarning.clear();pending.clear();updated.clear();states.clear();failures.clear();ownerScope=null;hydration=null;close();}
+  function reset(){generation++;source.clear();ratingCache.clear();candles.clear();candleChecked.clear();candleWarning.clear();pending.clear();updated.clear();states.clear();failures.clear();ownerScope=null;hydration=null;close();}
   function purge(){reset();clearDisk();}
   window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries,extrema};
 })();
