@@ -264,11 +264,17 @@
     if(weights.some(w=>!Number.isFinite(w)||w<0))return null;
     const sum=weights.reduce((s,v)=>s+v,0);return sum>0?weights.map(w=>w/sum):null;
   }
-  function expectedCagr(row){
+  function expectedCagrInfo(row){
     const tickers=getTickers(row),weights=rowWeights(row,tickers);
-    if(!tickers.length||!weights||tickers.some(t=>!Object.hasOwn(EXPECTED_CAGR,t)))return null;
-    return tickers.reduce((s,t,i)=>s+weights[i]*EXPECTED_CAGR[t],0);
+    const config=typeof riverwatch!=="undefined"?riverwatch.manualConfig||{}:{};
+    const mode=String(config.ENGINE_MODEL_MODE||"").trim().toUpperCase();
+    const active=["MODEL","LEGACY","FALLBACK"].includes(mode);
+    const rates=tickers.map(t=>active?config["ENGINE_MODEL_"+t]:EXPECTED_CAGR[t]);
+    const date=String(config.ENGINE_MODEL_UPDATED_AT||config.ENGINE_POWER_REVIEW_DATE||"").slice(0,10);
+    const valid=tickers.length>0&&weights&&rates.every(v=>v!==null&&v!==undefined&&v!==""&&Number.isFinite(Number(v)));
+    return {value:valid?rates.reduce((s,v,i)=>s+weights[i]*Number(v),0):null,mode:active?mode:"PLAN",date:active?date:EXPECTED_CAGR_AS_OF};
   }
+  function expectedCagr(row){return expectedCagrInfo(row).value;}
   function chooseRatingCloses(closeMap,candleMap){
     const close=closeMap||new Map(),ohlc=new Map([...candleMap||[]].filter(([,bar])=>Array.isArray(bar)&&Number.isFinite(bar[3])&&bar[3]>0).map(([d,bar])=>[d,bar[3]]));
     if(!close.size)return {map:ohlc,kind:ohlc.size?"OHLC":"—"};
@@ -330,8 +336,10 @@
     const badge=document.createElement("div");badge.className="rw-rating-banner";badge.style.setProperty("--rating-ink",gradeColors[rating?.grade||"—"]);const rank=document.createElement("strong");rank.textContent=(rating?.grade||"—")+"  "+(rating?.total==null?"—":rating.total.toFixed(1))+" / 100";const sub=document.createElement("small");sub.textContent=tr("2040 FIT · PROVISIONAL","2040 적합도 · 잠정");badge.append(rank,sub);panel.append(badge);
     const expected=document.createElement("div");expected.className="rw-rating-expected";
     const expectedLabel=document.createElement("span");expectedLabel.textContent=tr("EXPECTED CAGR","기대 CAGR");
-    const expectedValue=document.createElement("strong");const estimate=expectedCagr(row);expectedValue.textContent=estimate==null?"—":estimate.toFixed(2)+"%";
-    const expectedBasis=document.createElement("small");expectedBasis.textContent=tr("Planning assumption · ","계획 기준값 · ")+EXPECTED_CAGR_AS_OF;
+    const expectedValue=document.createElement("strong");const expectation=expectedCagrInfo(row),estimate=expectation.value;expectedValue.textContent=estimate==null?"—":estimate.toFixed(2)+"%";
+    const expectedBasis=document.createElement("small");
+    const modeLabels={MODEL:tr("Model estimate","자동 보정 추정치"),LEGACY:tr("Legacy setting","기존 설정값"),FALLBACK:tr("Fallback setting","기존값 복구"),PLAN:tr("Planning assumption","계획 기준값")};
+    expectedBasis.textContent=modeLabels[expectation.mode]+(expectation.date?" · "+expectation.date:"");
     expected.append(expectedLabel,expectedValue,expectedBasis);panel.append(expected);
     const note=document.createElement("p");note.textContent=tr("USD close only · dividends excluded · split adjustment unverified · 0% reference for efficiency. Not a forecast or an official rating.","USD 종가 기준 · 배당 미포함 · 분할 보정 미확인 · 효율 기준금리 0%. 미래 전망 또는 공식 등급이 아닙니다.");panel.append(note);
     if(rating?.asOf){const d=document.createElement("p");d.textContent=rating.asOf+" · "+rating.available+"/3 "+tr("periods · benchmark SPYM","기간 · 벤치마크 SPYM");panel.append(d);}
