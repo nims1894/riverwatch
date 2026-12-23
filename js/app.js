@@ -2719,7 +2719,16 @@
             c.strokeStyle = "#648697"; c.lineWidth = .8; c.stroke();
             text(String(tick), right + 8, y + 3.2, 9.5, "#8ca8bf", "left", 500);
         }
-        text(value === null ? "--" : value.toFixed(1) + "%", 326, 249, 17, value === null ? "#8ca8bf" : tone, "center", 700);
+        // Center the complete visible number + percent glyphs on the actual tank center.
+        const fuelText = value === null ? "--" : value.toFixed(1) + "%";
+        const fuelCenter = (left + right) / 2;
+        c.font = '700 17px "DejaVu Sans",sans-serif';
+        c.textAlign = "left";
+        const fuelMetrics = c.measureText(fuelText);
+        const inkOffset = Number.isFinite(fuelMetrics.actualBoundingBoxLeft) && Number.isFinite(fuelMetrics.actualBoundingBoxRight)
+            ? (fuelMetrics.actualBoundingBoxRight - fuelMetrics.actualBoundingBoxLeft) / 2
+            : fuelMetrics.width / 2;
+        text(fuelText, fuelCenter - inkOffset, 249, 17, value === null ? "#8ca8bf" : tone, "left", 700);
         // Automotive fuel-pump indicator below the percentage; dark when normal.
         const active = fuel.status === "warning" || fuel.status === "caution";
         const pulse = fuel.status === "warning" ? 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2 / 1.25)) : 1;
