@@ -5838,17 +5838,54 @@ function rwHudTrendHeading(trend) {
 function rwHudApproachHeading(current,trend,dt) {
     return current+(rwHudTrendHeading(trend)-current)*(1-Math.exp(-Math.max(0,dt)*2.7));
 }
-// Visual heading oscillation, not a change to the actual heading or financial data.
-function rwHudHeadingSway(state, t) {
-    const radians=Math.PI/180;
-    if(state==="STORM") return 45*radians*Math.sin(t*2.55+.32*Math.sin(t*1.27));
-    if(state==="ROUGH") return 15*radians*Math.sin(t*1.82+.18*Math.sin(t*.79));
-    if(state==="HEADWIND") return 5*radians*Math.sin(t*1.25+.10*Math.sin(t*.64));
-    if(state==="TAILWIND") {
-        const s=rwHudStates.TAILWIND;
-        return (.012+s.rough*.13)*Math.sin(t*(1.15+s.speed*.36)) + s.rough*.045*Math.sin(t*2.9);
+// Irregular weather loads on the illustrative bow. No periodic pendulum or financial meaning.
+function rwCreateHudHeadingMotion(random = Math.random) {
+    const rad = Math.PI / 180;
+    const profiles = {
+        CALM:     {cap:.35, power:.35, attack:[.9,1.9], hold:[.2,.9], recovery:[1.8,4.0], gap:[1.2,3.8], tremor:.02, spring:9, damping:6},
+        TAILWIND: {cap:1.6, power:.65, attack:[.6,1.4], hold:[.25,1.1], recovery:[1.4,3.2], gap:[.8,2.7], tremor:.07, spring:11, damping:7},
+        HEADWIND: {cap:5, power:.8, attack:[.38,.9], hold:[.25,1.1], recovery:[1.2,2.7], gap:[.55,2.0], tremor:.30, spring:14, damping:7.5},
+        ROUGH:    {cap:15, power:.95, attack:[.16,.58], hold:[.35,1.15], recovery:[.85,2.5], gap:[.15,1.1], tremor:1.15, spring:19, damping:8.5},
+        STORM:    {cap:45, power:1, attack:[.12,.42], hold:[.45,1.45], recovery:[.9,2.8], gap:[.08,.85], tremor:3.6, spring:25, damping:9.4}
+    };
+    const range = ([a,b]) => a + (b-a)*random();
+    const smooth = x => { x=Math.max(0,Math.min(1,x)); return x*x*(3-2*x); };
+    let state=null, p=profiles.CALM, elapsed=0, event=null, side=random()<.5?-1:1;
+    let angle=0, velocity=0, heave=0, tremor=0, noise=0, nextNoise=0;
+    function newEvent() {
+        // Waves arrive in groups; repeated impacts can push in the same direction.
+        if(random()<.35)side=-side;
+        const force=p.cap*p.power*(.48+.52*random());
+        return {attack:range(p.attack), hold:range(p.hold), recovery:range(p.recovery), gap:range(p.gap),
+            force:force*side, lift:(random()*2-1), impact:.6+.4*random()};
     }
-    return .35*radians*Math.sin(t*.39);
+    return (nextState, dt) => {
+        if(nextState!==state) {
+            state=nextState; p=profiles[state]||profiles.CALM;
+            event=newEvent(); elapsed=0; nextNoise=0;
+            // Preserve the current angle and inertia; changing state never snaps the bow.
+        }
+        let remaining=Math.max(0,Math.min(.2,dt||0));
+        while(remaining>1e-8) {
+            const h=Math.min(.02,remaining); remaining-=h; elapsed+=h;
+            const span=event.attack+event.hold+event.recovery+event.gap;
+            if(elapsed>=span) { elapsed-=span; event=newEvent(); }
+            const a=event.attack, peak=a+event.hold, end=peak+event.recovery;
+            // A fast shove, a variable load hold, then a much slower loss of force.
+            const load=elapsed<a?smooth(elapsed/a):elapsed<peak?1:elapsed<end?1-smooth((elapsed-peak)/event.recovery):0;
+            const kick=elapsed<a+.22?smooth(elapsed/Math.max(.06,a*.55))*(1-smooth((elapsed-a*.6)/(.22+a*.4))):0;
+            nextNoise-=h;
+            if(nextNoise<=0) {noise=(random()*2-1);nextNoise=.045+.09*random();}
+            // Only near the impact: damped, nonperiodic vibration, not continuous wobbling.
+            const noiseTarget=p.tremor*event.impact*kick*noise;
+            tremor+=(noiseTarget-tremor)*(1-Math.exp(-h*22));
+            const target=event.force*load;
+            velocity+=((target-angle)*p.spring-velocity*p.damping)*h;
+            angle+=velocity*h;
+            heave+=(event.lift*load-heave)*(1-Math.exp(-h*3.2));
+        }
+        return {angle:Math.max(-45,Math.min(45,angle+tremor))*rad, heave};
+    };
 }
 let rwHud;
 function initRiverWatchHud() {
@@ -5911,6 +5948,8 @@ function initRiverWatchHud() {
     if(!c)return;
     let raf=0,last=null,t=0,state="CALM",trend="STABLE",trendTravel=0,pulseTravel=0,headingAngle=0,width=1,height=1,radarAngle=-Math.PI/2;
     const radarTraffic=rwCreateHudRadarTraffic(),trendFlow=rwCreateHudTrendFlow();
+    const bowMotion=rwCreateHudHeadingMotion();
+    let bow=bowMotion(state,0);
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     function size() {
         const rect=header.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
@@ -6051,8 +6090,8 @@ function initRiverWatchHud() {
         c.restore();
         const pulse=pulseTravel%1;
         c.save();c.globalAlpha=.62*(1-pulse);circle(X,Y,R*(.23+pulse*.51),"#62dfff",.75);c.restore();
-        const sway=headingAngle+rwHudHeadingSway(state,t);
-        const bob=q*(.3+2.6*s.rough)*Math.sin(t*(.95+s.speed*.23));
+        const sway=headingAngle+bow.angle;
+        const bob=q*(.3+2.6*s.rough)*bow.heave;
         c.save();c.shadowBlur=10*q;c.shadowColor="#59e2ff";arrow(X,Y+bob,sway,R*.32,"#8ce8ff");c.restore();
         const fade=c.createLinearGradient(0,0,w*.59,0);fade.addColorStop(0,"#081725");fade.addColorStop(.58,"#081725f2");fade.addColorStop(1,"#08172500");c.fillStyle=fade;c.fillRect(0,0,w*.59,h);
     }
@@ -6077,6 +6116,7 @@ function initRiverWatchHud() {
             const s=rwHudStates[state];
             radarAngle=(radarAngle+dt*s.radarRpm*Math.PI/30)%(Math.PI*2);
             headingAngle=rwHudApproachHeading(headingAngle,trend,dt);
+            bow=bowMotion(state,dt);
             pulseTravel+=dt*(.43+s.speed*.18);
             trendTravel+=dt*rwHudTrends[trend].speed;
             last=now;draw();
