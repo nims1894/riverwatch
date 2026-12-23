@@ -2789,7 +2789,7 @@
         c.fillStyle = bg;
         c.fillRect(0, 0, 400, 370);
         txt("Engine Power", 15, 31, 17, white, "left", 700);
-        txt(review ? "REVIEW   " + review : "", 385, 30, 11, muted, "right");
+        txt(review ? "REVIEW   " + review : "", 326, 30, 11, muted, "center");
         // Shift and scale only the dial; keep the title and the three CAGR columns unchanged.
         c.save();
         c.translate(-22, 10);
