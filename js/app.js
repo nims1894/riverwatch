@@ -2626,6 +2626,9 @@
     function calculateEngineFuelState(referenceDate = new Date(), entries = riverwatch.logbook || riverwatch.openSeaLogbook || [], plannedValue = riverwatch.manualConfig?.monthlyContributionKRW) {
         const dayMs = 86400000;
         const today = Date.UTC(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate());
+        // Logs contain dates only: treat regular refuel as local midnight and consume in 10-minute steps.
+        const minuteOfDay = referenceDate.getHours() * 60 + referenceDate.getMinutes();
+        const fuelTime = today + Math.floor(minuteOfDay / 10) * 600000;
         const dayKey = d => new Date(d).toISOString().slice(0, 10);
         const planned = toFiniteNumber(plannedValue);
         const rows = (entries || []).map((row, index) => {
@@ -2660,12 +2663,12 @@
         // The regular monthly refuel is due on the 25th of the following month.
         const end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 25);
         const days = Math.max(1, (end - start) / dayMs);
-        const elapsed = Math.max(0, (today - start) / dayMs);
+        const elapsed = Math.max(0, (fuelTime - start) / dayMs);
         const initial = Math.max(2, Math.min(100, regular / planned * 100));
         const remaining = Math.max(2, initial - (initial - 2) * Math.min(1, elapsed / days));
         const status = remaining <= 15 ? "warning" : remaining <= 30 ? "caution" : "normal";
         return { remaining, extras, status, regularDate, nextDate: dayKey(end),
-            planned, regular, daysLeft: Math.max(0, (end - today) / dayMs) };
+            planned, regular, daysLeft: Math.max(0, (end - fuelTime) / dayMs) };
     }
 
     // Fuel visual scale is independent of Engine Power or any financial assessment.
@@ -2677,6 +2680,8 @@
         const step = (bottom - top) / units;
         const fill = value === null ? 0 : value;
         const tone = fuel.status === "warning" ? "#ff596b" : fuel.status === "caution" ? "#ffc164" : "#54eabf";
+        const warning = fuel.status === "warning";
+        const pulse = warning ? 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2 / 1.25)) : 1;
         function text(s, x, y, size, color, align = "center", weight = 600) {
             c.font = weight + " " + size + 'px "DejaVu Sans",sans-serif';
             c.fillStyle = color; c.textAlign = align;
@@ -2689,6 +2694,15 @@
         c.fillRect(left, top, right - left, bottom - top);
         c.strokeStyle = "#496775"; c.lineWidth = 1;
         c.strokeRect(left, top, right - left, bottom - top);
+        if (warning) {
+            // The frame and regular fuel pulse with the pump lamp, not the extra segments or scale.
+            c.save();
+            c.globalAlpha = 0.70 * pulse;
+            c.strokeStyle = tone;
+            c.shadowColor = tone; c.shadowBlur = 5 * pulse;
+            c.strokeRect(left, top, right - left, bottom - top);
+            c.restore();
+        }
         // Low-fuel bands are faint, fixed to the same percentage scale as the regular fuel.
         c.fillStyle = "#ffc16416";
         c.fillRect(left + 1, bottom - 30 * step, right - left - 2, 15 * step);
@@ -2698,8 +2712,11 @@
         if (value !== null) {
             const g = c.createLinearGradient(0, bottom, 0, bottom - Math.max(1, fillHeight));
             g.addColorStop(0, tone + "77"); g.addColorStop(1, tone);
+            c.save();
+            c.globalAlpha = pulse;
             c.fillStyle = g;
             c.fillRect(left + 3, bottom - fillHeight, right - left - 6, fillHeight);
+            c.restore();
         }
         for (const [threshold, color] of [[30, "#ffc16470"], [15, "#ff596b80"]]) {
             const y = bottom - threshold * step;
@@ -2720,7 +2737,7 @@
             text(String(tick), right + 8, y + 3.2, 9.5, "#8ca8bf", "left", 500);
         }
         // Center the complete visible number + percent glyphs on the actual tank center.
-        const fuelText = value === null ? "--" : value.toFixed(1) + "%";
+        const fuelText = value === null ? "--" : value.toFixed(2) + "%";
         const fuelCenter = (left + right) / 2;
         c.font = '700 17px "DejaVu Sans",sans-serif';
         c.textAlign = "left";
@@ -2731,7 +2748,6 @@
         text(fuelText, fuelCenter - inkOffset, 249, 17, value === null ? "#8ca8bf" : tone, "left", 700);
         // Automotive fuel-pump indicator below the percentage; dark when normal.
         const active = fuel.status === "warning" || fuel.status === "caution";
-        const pulse = fuel.status === "warning" ? 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2 / 1.25)) : 1;
         c.translate(318, 257);
         c.globalAlpha = active ? pulse : 0.65;
         c.strokeStyle = active ? tone : "#34505e";
@@ -2956,16 +2972,26 @@
             card.style.removeProperty("padding");
             card.append(gauge);
         }
-        const fuel = calculateEngineFuelState();
-        const fuelLabel = fuel.remaining === null ? "Fuel data unavailable" :
-            `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
-        gauge.setAttribute(
-            "aria-label",
-            `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}`,
-        );
+        let fuel, fuelBucket = null;
+        function refreshFuelClock() {
+            const now = Date.now();
+            const bucket = Math.floor(now / 600000);
+            if (bucket === fuelBucket) return;
+            fuelBucket = bucket;
+            fuel = calculateEngineFuelState(new Date(now));
+            const fuelLabel = fuel.remaining === null ? "Fuel data unavailable" :
+                `Regular fuel ${fuel.remaining.toFixed(2)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
+            gauge.setAttribute(
+                "aria-label",
+                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}`,
+            );
+        }
+        // Local clock only; reuse the visible instrument's existing frame loop without network polling.
+        refreshFuelClock();
         let lastFrame = [0, ratio, ratio, 0, ratio];
         const paint = (phase, needle, display, strength = 0, trail = needle) => {
             lastFrame = [phase, needle, display, strength, trail];
+            refreshFuelClock();
             drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, display, strength, trail, fuel);
         };
         gauge.rwRepaint = () => paint(...lastFrame);
