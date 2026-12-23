@@ -2689,12 +2689,23 @@
         c.fillRect(left, top, right - left, bottom - top);
         c.strokeStyle = "#496775"; c.lineWidth = 1;
         c.strokeRect(left, top, right - left, bottom - top);
+        // Low-fuel bands are faint, fixed to the same percentage scale as the regular fuel.
+        c.fillStyle = "#ffc16416";
+        c.fillRect(left + 1, bottom - 15 * step, right - left - 2, 10 * step);
+        c.fillStyle = "#ff596b22";
+        c.fillRect(left + 1, bottom - 5 * step, right - left - 2, 5 * step);
         const fillHeight = fill * step;
         if (value !== null) {
             const g = c.createLinearGradient(0, bottom, 0, bottom - Math.max(1, fillHeight));
             g.addColorStop(0, tone + "77"); g.addColorStop(1, tone);
             c.fillStyle = g;
             c.fillRect(left + 3, bottom - fillHeight, right - left - 6, fillHeight);
+        }
+        for (const [threshold, color] of [[15, "#ffc16470"], [5, "#ff596b80"]]) {
+            const y = bottom - threshold * step;
+            c.beginPath();
+            c.moveTo(left + 1, y); c.lineTo(right - 1, y);
+            c.strokeStyle = color; c.lineWidth = .8; c.stroke();
         }
         for (let i = 0; i < count; i++) {
             const segment = 5 * step;
@@ -2712,7 +2723,7 @@
         // Automotive fuel-pump indicator below the percentage; dark when normal.
         const active = fuel.status === "warning" || fuel.status === "caution";
         const pulse = fuel.status === "warning" ? 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2 / 1.25)) : 1;
-        c.translate(313, 257);
+        c.translate(318, 257);
         c.globalAlpha = active ? pulse : 0.65;
         c.strokeStyle = active ? tone : "#34505e";
         c.lineWidth = 1.8; c.lineCap = "round"; c.lineJoin = "round";
