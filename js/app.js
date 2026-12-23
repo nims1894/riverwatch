@@ -2663,7 +2663,7 @@
         const elapsed = Math.max(0, (today - start) / dayMs);
         const initial = Math.max(2, Math.min(100, regular / planned * 100));
         const remaining = Math.max(2, initial - (initial - 2) * Math.min(1, elapsed / days));
-        const status = remaining <= 5 ? "warning" : remaining <= 15 ? "caution" : "normal";
+        const status = remaining <= 15 ? "warning" : remaining <= 30 ? "caution" : "normal";
         return { remaining, extras, status, regularDate, nextDate: dayKey(end),
             planned, regular, daysLeft: Math.max(0, (end - today) / dayMs) };
     }
@@ -2691,9 +2691,9 @@
         c.strokeRect(left, top, right - left, bottom - top);
         // Low-fuel bands are faint, fixed to the same percentage scale as the regular fuel.
         c.fillStyle = "#ffc16416";
-        c.fillRect(left + 1, bottom - 15 * step, right - left - 2, 10 * step);
+        c.fillRect(left + 1, bottom - 30 * step, right - left - 2, 15 * step);
         c.fillStyle = "#ff596b22";
-        c.fillRect(left + 1, bottom - 5 * step, right - left - 2, 5 * step);
+        c.fillRect(left + 1, bottom - 15 * step, right - left - 2, 15 * step);
         const fillHeight = fill * step;
         if (value !== null) {
             const g = c.createLinearGradient(0, bottom, 0, bottom - Math.max(1, fillHeight));
@@ -2701,7 +2701,7 @@
             c.fillStyle = g;
             c.fillRect(left + 3, bottom - fillHeight, right - left - 6, fillHeight);
         }
-        for (const [threshold, color] of [[15, "#ffc16470"], [5, "#ff596b80"]]) {
+        for (const [threshold, color] of [[30, "#ffc16470"], [15, "#ff596b80"]]) {
             const y = bottom - threshold * step;
             c.beginPath();
             c.moveTo(left + 1, y); c.lineTo(right - 1, y);
