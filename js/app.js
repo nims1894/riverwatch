@@ -5793,8 +5793,8 @@ function rwCreateHudRadarTraffic(random=Math.random) {
     const mod=a=>((a%tau)+tau)%tau;
     const signed=a=>mod(a+Math.PI)-Math.PI;
     let tracks=[],nextId=0,lastTime=null,lastScan=null,lastContact=-Infinity;
-    const approachChance={ROUGH:.30,STORM:.66};
-    const contactCooldown={ROUGH:5.0,STORM:2.3};
+    const approachChance={ROUGH:.15,STORM:.33};
+    const contactCooldown={ROUGH:10.0,STORM:4.6};
     const position=p=>({x:p.vx*p.distance-p.vy*p.offset,y:p.vy*p.distance+p.vx*p.offset});
     function spawn(drift,initial=false,weather="CALM") {
         const heading=random()*tau,vx=Math.cos(heading),vy=Math.sin(heading);
@@ -5880,8 +5880,8 @@ function rwCreateHudHeadingMotion(random = Math.random) {
         if(contact&&(state==="ROUGH"||state==="STORM")){
             const storm=state==="STORM";
             impact={age:0, duration:storm?1.05+.65*random():.60+.4*random(),
-                force:(storm?17+7*random():7+5*random())*Math.sign(contact),
-                tremor:storm?15+5*random():8+3*random()};
+                force:0.5*(storm?17+7*random():7+5*random())*Math.sign(contact),
+                tremor:0.5*(storm?15+5*random():8+3*random())};
             velocity+=impact.force*2.0;
             nextNoise=0;
         }
@@ -6134,10 +6134,8 @@ function initRiverWatchHud() {
         // Tiny transverse motion makes the high-frequency shudder visible on mobile.
         // The compass and radar remain fixed; only the bow symbol is displaced.
         const shudder=q*.72*bow.shake;
-        c.save();c.shadowBlur=(10+12*bow.impactGlow)*q;
-        c.shadowColor=bow.impactGlow>.13?co:"#59e2ff";
-        arrow(X-Math.sin(sway)*shudder,Y+bob+Math.cos(sway)*shudder,sway,R*.32,
-            bow.impactGlow>.13?co:"#8ce8ff");c.restore();
+        c.save();c.shadowBlur=10*q;c.shadowColor="#59e2ff";
+        arrow(X-Math.sin(sway)*shudder,Y+bob+Math.cos(sway)*shudder,sway,R*.32,"#8ce8ff");c.restore();
         const fade=c.createLinearGradient(0,0,w*.59,0);fade.addColorStop(0,"#081725");fade.addColorStop(.58,"#081725f2");fade.addColorStop(1,"#08172500");c.fillStyle=fade;c.fillRect(0,0,w*.59,h);
     }
     // The header is explicitly animated even on phones using reduced-motion settings.
