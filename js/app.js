@@ -5792,16 +5792,19 @@ function rwCreateHudRadarTraffic(random=Math.random) {
     const tau=Math.PI*2,edge=.94;
     const mod=a=>((a%tau)+tau)%tau;
     const signed=a=>mod(a+Math.PI)-Math.PI;
-    let tracks=[],nextId=0,lastTime=null,lastScan=null;
+    let tracks=[],nextId=0,lastTime=null,lastScan=null,lastContact=-Infinity;
+    const approachChance={ROUGH:.30,STORM:.66};
+    const contactCooldown={ROUGH:5.0,STORM:2.3};
     const position=p=>({x:p.vx*p.distance-p.vy*p.offset,y:p.vy*p.distance+p.vx*p.offset});
-    function spawn(drift,initial=false) {
+    function spawn(drift,initial=false,weather="CALM") {
         const heading=random()*tau,vx=Math.cos(heading),vy=Math.sin(heading);
-        const offset=(random()<.55?.33+random()*.15:.55+random()*.27)*(random()<.5?-1:1);
+        const hazard=approachChance[weather]>0 && random()<approachChance[weather];
+        const offset=(hazard?.055+random()*.105:random()<.55?.33+random()*.15:.55+random()*.27)*(random()<.5?-1:1);
         const half=Math.sqrt(edge*edge-offset*offset);
         return {id:++nextId,vx,vy,offset,half,distance:initial?(random()*2-1)*half:-half,
-            speed:(.09+.035*drift)*(.8+random()*.4),hitTime:-Infinity};
+            speed:(.09+.035*drift)*(.8+random()*.4),hitTime:-Infinity,hazard,contacted:false,contactTime:-Infinity};
     }
-    return function(count,time,scan,drift) {
+    return function(count,time,scan,drift,weather="CALM") {
         const initial=lastTime===null,dt=initial?0:Math.max(0,time-lastTime);
         const advance=initial||dt===0?0:mod(scan-lastScan);
         lastTime=time;lastScan=scan;
@@ -5812,6 +5815,13 @@ function rwCreateHudRadarTraffic(random=Math.random) {
             if(p.distance>=p.half)return false;
             if(dt>0){
                 const after=position(p),a0=Math.atan2(before.y,before.x),a1=Math.atan2(after.y,after.x);
+                // A decorative collision only when an inbound close-pass actually reaches the bow zone.
+                if(p.hazard&&!p.contacted&&Math.hypot(before.x,before.y)>.18&&Math.hypot(after.x,after.y)<=.18){
+                    p.contacted=true;
+                    if(contactCooldown[weather]&&time-lastContact>=contactCooldown[weather]){
+                        p.contactTime=time;lastContact=time;
+                    }
+                }
                 const phase=mod(previousScan-a0),relative=advance-signed(a1-a0);
                 // Compare relative angular motion so targets moving across the beam are detected too.
                 if((relative>0&&phase+relative>=tau)||(relative<0&&phase+relative<=0)){
@@ -5822,11 +5832,11 @@ function rwCreateHudRadarTraffic(random=Math.random) {
             return true;
         });
         if(tracks.length>count)tracks.length=count;
-        while(tracks.length<count)tracks.push(spawn(drift,initial));
+        while(tracks.length<count)tracks.push(spawn(drift,initial,weather));
         return tracks.map(p=>{
             const {x,y}=position(p),radius=Math.hypot(x,y),age=time-p.hitTime;
             const fade=Math.max(0,Math.min(1,(edge-radius)/.08));
-            return {id:p.id,x,y,angle:Math.atan2(y,x),radius,fade,glow:Math.exp(-age*4)};
+            return {id:p.id,x,y,angle:Math.atan2(y,x),radius,fade,glow:Math.exp(-age*4),contact:dt>0&&p.contactTime===time};
         });
     };
 }
@@ -5852,6 +5862,7 @@ function rwCreateHudHeadingMotion(random = Math.random) {
     const smooth = x => { x=Math.max(0,Math.min(1,x)); return x*x*(3-2*x); };
     let state=null, p=profiles.CALM, elapsed=0, event=null, side=random()<.5?-1:1;
     let angle=0, velocity=0, heave=0, tremor=0, noise=0, nextNoise=0;
+    let impact=null, impactGlow=0;
     function newEvent() {
         // Waves arrive in groups; repeated impacts can push in the same direction.
         if(random()<.35)side=-side;
@@ -5860,11 +5871,19 @@ function rwCreateHudHeadingMotion(random = Math.random) {
             force:force*side, lift:(random()*2-1), impact:.7+.3*random(),
             burst:p.burst?range(p.burst):.18};
     }
-    return (nextState, dt) => {
+    return (nextState, dt, contact=0) => {
         if(nextState!==state) {
             state=nextState; p=profiles[state]||profiles.CALM;
             event=newEvent(); elapsed=0; nextNoise=0;
             // Preserve the current angle and inertia; changing state never snaps the bow.
+        }
+        if(contact&&(state==="ROUGH"||state==="STORM")){
+            const storm=state==="STORM";
+            impact={age:0, duration:storm?1.05+.65*random():.60+.4*random(),
+                force:(storm?17+7*random():7+5*random())*Math.sign(contact),
+                tremor:storm?15+5*random():8+3*random()};
+            velocity+=impact.force*2.0;
+            nextNoise=0;
         }
         let remaining=Math.max(0,Math.min(.2,dt||0));
         while(remaining>1e-8) {
@@ -5883,14 +5902,22 @@ function rwCreateHudHeadingMotion(random = Math.random) {
                 noise=(noise>0?-1:1)*(.65+.35*random());
                 nextNoise=.065+.07*random();
             }
-            const noiseTarget=p.tremor*event.impact*kick*noise;
+            let recoil=0, shock=0;
+            if(impact){
+                impact.age+=h;
+                impactGlow=impact.age<impact.duration?smooth(impact.age/.055)*(1-smooth((impact.age-.08)/(impact.duration-.08))):0;
+                recoil=impact.force*impactGlow;
+                shock=impact.tremor*impactGlow;
+                if(impact.age>=impact.duration)impact=null;
+            }else impactGlow=0;
+            const noiseTarget=Math.min(23,p.tremor*event.impact*kick+shock)*noise;
             tremor+=(noiseTarget-tremor)*(1-Math.exp(-h*36));
-            const target=event.force*load;
+            const target=event.force*load+recoil;
             velocity+=((target-angle)*p.spring-velocity*p.damping)*h;
             angle+=velocity*h;
             heave+=(event.lift*load-heave)*(1-Math.exp(-h*3.2));
         }
-        return {angle:Math.max(-45,Math.min(45,angle+tremor))*rad, heave, shake:tremor};
+        return {angle:Math.max(-45,Math.min(45,angle+tremor))*rad, heave, shake:tremor, impactGlow};
     };
 }
 let rwHud;
@@ -5955,7 +5982,7 @@ function initRiverWatchHud() {
     let raf=0,last=null,t=0,state="CALM",trend="STABLE",trendTravel=0,pulseTravel=0,headingAngle=0,width=1,height=1,radarAngle=-Math.PI/2;
     const radarTraffic=rwCreateHudRadarTraffic(),trendFlow=rwCreateHudTrendFlow();
     const bowMotion=rwCreateHudHeadingMotion();
-    let bow=bowMotion(state,0);
+    let bow=bowMotion(state,0), pendingContact=0;
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     function size() {
         const rect=header.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
@@ -6083,7 +6110,13 @@ function initRiverWatchHud() {
         }
         c.globalAlpha=.8;line(X,Y,X+Math.cos(scan)*R*.94,Y+Math.sin(scan)*R*.94,co,Math.max(.85,1.1*q));
         // Blips enter and leave the circular radar on independent straight courses.
-        const traffic=radarTraffic(s.radarCount,t,scan,s.radarDrift);
+        const traffic=radarTraffic(s.radarCount,t,scan,s.radarDrift,state);
+        for(const p of traffic)if(p.contact){
+            const bearing=headingAngle+bow.angle;
+            // The bow recoils away from the contacted side.
+            const cross=-Math.sin(bearing)*p.x+Math.cos(bearing)*p.y;
+            pendingContact=cross>=0?-1:1;
+        }
         for(const p of traffic){
             const x=X+p.x*R,y=Y+p.y*R;
             const dot=Math.max(1.15,1.75*q)+p.glow*Math.max(.45,1.05*q);
@@ -6101,8 +6134,10 @@ function initRiverWatchHud() {
         // Tiny transverse motion makes the high-frequency shudder visible on mobile.
         // The compass and radar remain fixed; only the bow symbol is displaced.
         const shudder=q*.72*bow.shake;
-        c.save();c.shadowBlur=10*q;c.shadowColor="#59e2ff";
-        arrow(X-Math.sin(sway)*shudder,Y+bob+Math.cos(sway)*shudder,sway,R*.32,"#8ce8ff");c.restore();
+        c.save();c.shadowBlur=(10+12*bow.impactGlow)*q;
+        c.shadowColor=bow.impactGlow>.13?co:"#59e2ff";
+        arrow(X-Math.sin(sway)*shudder,Y+bob+Math.cos(sway)*shudder,sway,R*.32,
+            bow.impactGlow>.13?co:"#8ce8ff");c.restore();
         const fade=c.createLinearGradient(0,0,w*.59,0);fade.addColorStop(0,"#081725");fade.addColorStop(.58,"#081725f2");fade.addColorStop(1,"#08172500");c.fillStyle=fade;c.fillRect(0,0,w*.59,h);
     }
     // The header is explicitly animated even on phones using reduced-motion settings.
@@ -6126,7 +6161,7 @@ function initRiverWatchHud() {
             const s=rwHudStates[state];
             radarAngle=(radarAngle+dt*s.radarRpm*Math.PI/30)%(Math.PI*2);
             headingAngle=rwHudApproachHeading(headingAngle,trend,dt);
-            bow=bowMotion(state,dt);
+            bow=bowMotion(state,dt,pendingContact);pendingContact=0;
             pulseTravel+=dt*(.43+s.speed*.18);
             trendTravel+=dt*rwHudTrends[trend].speed;
             last=now;draw();
