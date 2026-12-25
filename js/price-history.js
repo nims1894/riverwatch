@@ -116,6 +116,19 @@
     }
     return out;
   }
+  // The detailed line and candle charts share the same validated OHLCV price
+  // basis and date window. Close-only data is a fallback when OHLCV is absent.
+  function buildDetailLine(tickers,period,now=new Date()) {
+    if(tickers.length===1){
+      const ticker=tickers[0],bars=candles.get(ticker);
+      if(bars?.size){
+        const closes=new Map([...bars].map(([date,bar])=>[date,bar[3]]));
+        const line=buildSeries(new Map([[ticker,closes]]),tickers,period,now);
+        if(line)return line;
+      }
+    }
+    return buildSeries(source,tickers,period,now);
+  }
   function buildCandleSeries(ticker,period,now=new Date()) {
     const full=[...(candles.get(ticker)||[])].filter(([d])=>d<=dateKey(now)).sort((a,b)=>a[0].localeCompare(b[0]));
     const cutoff=cutoffFor(period,now);
@@ -377,9 +390,16 @@
     for(const name of ["--rw-history-scroll-top","--rw-history-scroll-left","--rw-history-scrollbar-gap"])root.style.removeProperty(name);
     if(previous)window.scrollTo({left:previous.x,top:previous.y,behavior:"instant"});
   }
+  const detailPrefs={period:null,view:"chart"};
+  try{
+    const saved=JSON.parse(localStorage.getItem("riverwatch.detail.view.v1")||"null");
+    if(saved&&Object.hasOwn(periods,saved.period))detailPrefs.period=saved.period;
+    if(saved?.view==="rating")detailPrefs.view="rating";
+  }catch{}
+  function saveDetailPrefs(){try{localStorage.setItem("riverwatch.detail.view.v1",JSON.stringify(detailPrefs));}catch{}}
   function show(row,initialPeriod="3M",symbol=null) {
     if(!window.RWSecure?.isActive())return;
-    close();
+    close(false,true); // Replacing a detail reuses the existing history entry.
     dialog=document.createElement("dialog");dialog.className="rw-history-dialog";const accent=accentFor(row);dialog.style.setProperty("--rw-history-accent",accent);
     const title=document.createElement("h2");
     if(symbol)title.append(symbol);
@@ -414,7 +434,7 @@
     toggle.append(lineMode,candleMode);
     const legend=document.createElement("div");legend.className="rw-history-ma";legend.innerHTML='<span style="color:#e6b578">MA20</span><span style="color:#4ccdc6">MA60</span><span style="color:#b09ce8">MA120</span>';
     modes.append(toggle,legend);
-    let period=initialPeriod, series=null, extremesData=null, preference="candle";
+    let period=detailPrefs.period||(Object.hasOwn(periods,initialPeriod)?initialPeriod:"3M"), series=null, extremesData=null, preference="candle";
     try{if(localStorage.getItem("rw-history-chart-mode")==="line")preference="line";}catch{}
     const setMode=mode=>{preference=mode;try{localStorage.setItem("rw-history-chart-mode",mode);}catch{}redraw();};
     lineMode.onclick=()=>setMode("line");candleMode.onclick=()=>setMode("candle");
@@ -426,7 +446,7 @@
       const {point,lo,hi}=isCandle?drawCandles(c,series,8,10,300,170,{volume:true}):drawPlot(c,series,8,10,300,150,true,accent);
       c.font="10px system-ui";c.fillStyle="#9ab9cb";
       for(let j=0;j<=3;j++)c.fillText(number(hi-(hi-lo)*j/3),314,14+j*(isCandle?170:150)/3,44);
-      const long=["1Y","3Y","5Y","ALL"].includes(period);c.fillText(long?series.dates[0]:series.dates[0].slice(5),8,isCandle?243:180);c.textAlign="right";c.fillText(long?series.dates.at(-1):series.dates.at(-1).slice(5),308,isCandle?243:180);c.textAlign="left";
+      const long=["1Y","3Y","5Y","ALL"].includes(period),start=isCandle?series.candles[0].from:series.dates[0];c.fillText(long?start:start.slice(5),8,isCandle?243:180);c.textAlign="right";c.fillText(long?series.dates.at(-1):series.dates.at(-1).slice(5),308,isCandle?243:180);c.textAlign="left";
       if(extremesData){
         for(const [idx,color,kind] of [[extremesData.highIndex,"#ff8993","high"],[extremesData.lowIndex,"#83b9ff","low"]]){
           const [px,py]=point(isCandle?(kind==="high"?extremesData.high:extremesData.low):series.values[idx],idx);
@@ -449,18 +469,18 @@
       if(!dialog?.isConnected)return;
       if(activeView==="rating"){renderRatingPanel(ratingPanel,selectedRatingRow);return;}
       const tickers=getTickers(row),candle=tickers.length===1?buildCandleSeries(tickers[0],period):null;
-      series=preference==="candle"&&candle?candle:buildSeries(source,tickers,period)||candle;
+      series=preference==="candle"&&candle?candle:buildDetailLine(tickers,period)||candle;
       const isCandle=!!series?.candles;modes.hidden=tickers.length!==1;legend.hidden=!isCandle;candleMode.disabled=!candle;
       lineMode.setAttribute("aria-pressed",String(!isCandle));candleMode.setAttribute("aria-pressed",String(isCandle));
       note.textContent=tickers.length>1?tr("Equal-weight price index · Base 100 · Not portfolio return","동일 비중 가격 지수 · 기준 100 · 실제 투자수익률 아님"):tr("Daily close · USD · No dividends included","일별 종가 · USD · 배당 미포함");
       if(isCandle){note.textContent=(series.unit==="D"?tr("Daily candle", "일봉"):series.unit==="W"?tr("Weekly candle","주봉"):tr("Monthly candle","월봉"))+" · USD · "+tr("MA based on daily closes","일별 종가 이동평균");if(candleWarning.has(tickers[0])||[...(source.get(tickers[0])||new Map()).keys()].some(d=>d>series.dates.at(-1)))note.textContent+=" · "+tr("Last valid data","마지막 정상 데이터");}
-      const all=isCandle?buildCandleSeries(tickers[0],"ALL"):buildSeries(source,tickers,"ALL");
+      const all=buildDetailLine(tickers,"ALL");
       [...tabs.children].forEach(b=>{
         const p=b.textContent;
         b.setAttribute("aria-pressed",String(p===period));
         if(p==="3Y"||p==="5Y"){
           const cutoff=new Date(cutoffFor(p,new Date())+"T00:00:00Z");cutoff.setUTCDate(cutoff.getUTCDate()+7);
-          b.disabled=!all||all.dates[0]>dateKey(cutoff);
+          b.disabled=p!==period&&(!all||all.dates[0]>dateKey(cutoff));
           b.title=b.disabled?tr("Available when sufficient history accumulates","데이터 누적 후 선택 가능"):"";
         }
       });
@@ -476,7 +496,7 @@
         range.max=String(series.dates.length-1);range.value=range.max;renderPoint(Number(range.value));
       }
     };
-    Object.keys(periods).forEach(p=>{const b=document.createElement("button");b.type="button";b.textContent=p;b.onclick=()=>{period=p;redraw();};tabs.append(b);});
+    Object.keys(periods).forEach(p=>{const b=document.createElement("button");b.type="button";b.textContent=p;b.onclick=()=>{period=p;detailPrefs.period=p;saveDetailPrefs();redraw();};tabs.append(b);});
     const jumpTo=index=>{if(!series||!Number.isInteger(index))return;range.value=String(index);renderPoint(index);};
     highBox.button.onclick=()=>jumpTo(extremesData?.highIndex);
     lowBox.button.onclick=()=>jumpTo(extremesData?.lowIndex);
@@ -485,18 +505,18 @@
     const chartView=document.createElement("section");chartView.id="rw-detail-chart";chartView.className="rw-history-view rw-chart-view";chartView.setAttribute("role","tabpanel");chartView.setAttribute("aria-labelledby",chartTab.id);chartView.append(note,result,extremes,tabs,modes,canvas,range,details);
     const ratingView=document.createElement("section");ratingView.id="rw-detail-rating";ratingView.className="rw-history-view rw-engine-view";ratingView.setAttribute("role","tabpanel");ratingView.setAttribute("aria-labelledby",ratingTab.id);ratingView.append(ratingPicker,ratingPanel);
     let activeView="chart";
-    function selectView(view){activeView=view;chartView.hidden=view!=="chart";ratingView.hidden=view!=="rating";chartTab.setAttribute("aria-selected",String(view==="chart"));ratingTab.setAttribute("aria-selected",String(view==="rating"));if(dialog?.isConnected){dialog.scrollTop=0;redraw();}}
+    function selectView(view){activeView=view;detailPrefs.view=view;saveDetailPrefs();chartView.hidden=view!=="chart";ratingView.hidden=view!=="rating";chartTab.setAttribute("aria-selected",String(view==="chart"));ratingTab.setAttribute("aria-selected",String(view==="rating"));if(dialog?.isConnected){dialog.scrollTop=0;redraw();}}
     chartTab.onclick=()=>selectView("chart");ratingTab.onclick=()=>selectView("rating");
     viewTabs.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"||e.key==="Home"||e.key==="End"){e.preventDefault();const v=e.key==="Home"?"chart":e.key==="End"?"rating":activeView==="chart"?"rating":"chart";selectView(v);(v==="chart"?chartTab:ratingTab).focus();}});
-    dialog.append(head,chartView,ratingView);selectView("chart");
+    dialog.append(head,chartView,ratingView);selectView(detailPrefs.view);
     document.body.append(dialog);const current=dialog;
-    current.addEventListener("close",()=>{if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);});
+    current.addEventListener("close",()=>{if(dialog===current){dialog=null;window.RWResume?.closeDetail();}current.remove();unlockPageScroll(current);});
     current.addEventListener("cancel",e=>{e.preventDefault();close(true);});
     current.addEventListener("click",e=>{if(e.target===current){const r=current.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close(true);}});
-    lockPageScroll(current);try{current.showModal();}catch(error){if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);throw error;}redraw();load(row,()=>{if(dialog===current)redraw();}).then(()=>{if(dialog===current)redraw();});
+    lockPageScroll(current);try{current.showModal();}catch(error){if(dialog===current)dialog=null;current.remove();unlockPageScroll(current);throw error;}window.RWResume?.openDetail();redraw();load(row,()=>{if(dialog===current)redraw();}).then(()=>{if(dialog===current)redraw();});
   }
-  function close(animated=false){const d=dialog;dialog=null;if(!d)return;const finish=()=>{try{if(d.open)d.close();}finally{d.remove();unlockPageScroll(d);}};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
+  function close(animated=false,fromHistory=false){const d=dialog;dialog=null;if(!d)return;if(!fromHistory)window.RWResume?.closeDetail();const finish=()=>{try{if(d.open)d.close();}finally{d.remove();unlockPageScroll(d);}};if(animated&&d.open&&typeof d.animate==="function"){try{d.animate([{transform:"translateY(0)"},{transform:"translateY(105%)"}],{duration:230,easing:"ease-in",fill:"forwards"}).finished.then(finish,finish);return;}catch{}}finish();}
   function reset(){generation++;source.clear();ratingCache.clear();candles.clear();candleChecked.clear();candleWarning.clear();pending.clear();updated.clear();states.clear();failures.clear();ownerScope=null;hydration=null;close();}
   function purge(){reset();clearDisk();}
-  window.RWPriceHistory={load,drawBack,show,close,reset,purge,parseHistory,buildSeries,extrema,expectedCagr,chooseRatingCloses};
+  window.RWPriceHistory={load,drawBack,show,close,isOpen:()=>!!dialog,reset,purge,parseHistory,buildSeries,extrema,expectedCagr,chooseRatingCloses};
 })();
