@@ -52,6 +52,7 @@
     if (!pages.includes(page)) return;
     try {
       const state = { ...(history.state || {}), rwNav:{scope:key,page} };
+      delete state.rwDetail;
       if (push) history.pushState(state, '');
       else history.replaceState(state, '');
     } catch {}
@@ -70,7 +71,28 @@
     if (!eligible || !pages.includes(current)) return;
     try { localStorage.setItem(key, JSON.stringify({page:current,at:Date.now()})); } catch {}
   };
-  window.RWResume = {clear};
+  // A detail modal owns one history entry above the current page. Programmatic
+  // close consumes it, and popstate closes the modal before page navigation.
+  let detailEntry=false, detailBackPending=false;
+  const isDetailState=state=>state?.rwDetail?.scope===key;
+  function openDetail(){
+    if(!eligible||!pages.includes(current))return;
+    try{
+      if(!isDetailState(history.state)){
+        history.pushState({...history.state,rwNav:{scope:key,page:current},rwDetail:{scope:key}},'');
+      }
+      detailEntry=true;
+    }catch{}
+  }
+  function closeDetail(){
+    if(!detailEntry)return;
+    detailEntry=false;
+    if(isDetailState(history.state)){
+      detailBackPending=true;
+      try{history.back();}catch{detailBackPending=false;}
+    }
+  }
+  window.RWResume = {clear,openDetail,closeDetail};
   const originalBootState = setBootState;
   // Keep the original checklist visible on a recent reentry, without replaying
   // its intermediate stages. Completion is shown only after a successful check.
@@ -142,6 +164,19 @@
     scheduleSync();
   };
   window.addEventListener('popstate', event => {
+    if(detailEntry||detailBackPending||window.RWPriceHistory?.isOpen()){
+      if(!isDetailState(event.state)){
+        detailEntry=false;detailBackPending=false;
+        window.RWPriceHistory?.close(true,true);
+        if(historyPage(event.state)===current)return;
+      }
+    }
+    // Forward navigation to a previously dismissed modal must not leave
+    // an invisible modal marker on top of the page.
+    if(isDetailState(event.state)&&!window.RWPriceHistory?.isOpen()){
+      const state={...event.state};delete state.rwDetail;
+      try{history.replaceState(state,'');}catch{}
+    }
     if (appMode && event.state?.rwFirstScreen?.scope === key &&
         event.state.rwFirstScreen.kind === 'floor') {
       // The active entry already exists immediately ahead. Reuse it instead
