@@ -4205,7 +4205,16 @@
             rows = m === 5 ? data : data.filter((r) => Date.parse(r[0]) >= +d);
             pick = rows.length - 1;
         }
-        range(1);
+        const rangeKey="riverwatch.logbook.chartPeriod.v1";
+        const rangeLabels=["1M","3M","6M","1Y","3Y","ALL"];
+        let savedRange=el.radarRange;
+        try{savedRange??=window.localStorage.getItem(rangeKey);}catch{}
+        const selectedRange=rangeLabels.includes(savedRange)?rangeLabels.indexOf(savedRange):1;
+        range(selectedRange);
+        el.querySelectorAll("[data-range]").forEach((b,j)=>{
+            b.classList.toggle("on",j===selectedRange);
+            b.setAttribute("aria-pressed",String(j===selectedRange));
+        });
         function paint(canvas) {
             let c = canvas.getContext("2d"),
                 mint = "#51e0ff",
@@ -4574,7 +4583,12 @@
             (b, j) =>
                 (b.onclick = () => {
                     range(j);
-                    buttons.forEach((z) => z.classList.toggle("on", z === b));
+                    el.radarRange=rangeLabels[j];
+                    try{window.localStorage.setItem(rangeKey,el.radarRange);}catch{}
+                    buttons.forEach(z=>{
+                        z.classList.toggle("on",z===b);
+                        z.setAttribute("aria-pressed",String(z===b));
+                    });
                     refresh();
                 }),
         );
