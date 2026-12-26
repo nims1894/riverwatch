@@ -4,6 +4,8 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -21,8 +23,6 @@ import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import java.util.UUID
 import android.util.Log
 import android.widget.RemoteViews
@@ -83,17 +83,20 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
                 // bootstrap 1분 반복을 종료하고 다음 10분 벽시계 슬롯부터 다시 반복 예약한다.
                 enterSteadyRepeatingMode(context)
 
-                // 화면 ON/OFF 상태는 진단 로그로만 남긴다.
-                // 자동 갱신 여부에는 사용하지 않으며, 10분 Alarm 수신 시 항상 API를 시도한다.
-                val active = isDeviceInActiveUse(context)
-                Log.i(DIAG_TAG, "RW_ALARM ACTIVE=$active")
-                autoRefreshAsync(context, beginAutoCycle(context), 0)
+                Log.i(DIAG_TAG, "RW_ALARM ACTIVE=${isDeviceInActiveUse(context)}")
+                // Keep an unfinished failure-recovery cycle instead of resetting its count.
+                if (!resumePendingRetry(context)) {
+                    manualRefreshAsync(context, beginAutoCycle(context), 0)
+                }
             }
 
             ACTION_AUTO_RETRY -> {
                 val cycle = intent.getStringExtra(EXTRA_RETRY_CYCLE) ?: return
                 val retry = intent.getIntExtra(EXTRA_RETRY_NUMBER, -1)
-                if (claimRetry(context, cycle, retry)) autoRefreshAsync(context, cycle, retry)
+                if (claimRetry(context, cycle, retry)) {
+                    Log.i(DIAG_TAG, "RW_FAILURE RECOVERY via manual refresh retry=$retry")
+                    manualRefreshAsync(context, cycle, retry)
+                }
             }
 
             ACTION_MANUAL_SYNC -> {
@@ -112,50 +115,45 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
     }
 
     /**
-     * Automatic refresh policy
-     * - 신규/초기 상태: 다음 1분 벽시계 경계부터 1분 setInexactRepeating(RTC, non-wakeup) 등록.
-     * - 첫 자동 Broadcast가 실제 도착하거나 수동 REFRESH가 실행되면 bootstrap 완료로 기록.
-     * - 그 즉시 기존 자동 알람을 취소하고 다음 10분 벽시계 슬롯부터 10분 repeating 재등록.
-     * - 이후 자동 Broadcast가 올 때마다 기존 repeating을 취소하고 다음 10분 슬롯으로 다시 정렬.
-     * - 화면 ON/OFF 상태는 진단만 하며, 자동 Broadcast 수신 시 항상 API 갱신을 시도함.
-     * - API 성공/실패와 스케줄 유지 여부는 분리함. 자동 실패는 5초 간격으로 최대 3회 재시도하고,
-     *   마지막 실패 이후에만 UPDATED의 ':'를 '!'로 표시.
-     * - non-wakeup + inexact이므로 목표 벽시계 시각과 실제 전달 시각은 다를 수 있음.
+     * All attempts, including physical REFRESH and failure recovery, use this
+     * exact path. Automatic attempts have a cycle ID; manual presses do not.
+     * The same persisted flag that draws ! drives the retry decision.
      */
-    private fun autoRefreshAsync(context: Context, cycle: String, retry: Int) {
+    private fun manualRefreshAsync(context: Context, cycle: String? = null, retry: Int = 0) {
         val appContext = context.applicationContext
         val pendingResult = goAsync()
-
         EXECUTOR.execute {
             try {
-                if (!isCurrentAutoCycle(appContext, cycle)) return@execute
-                Log.i(DIAG_TAG, "RW_API START retry=$retry")
-                if (!networkReady(appContext)) throw IllegalStateException("Network not ready")
+                if (cycle != null && !isCurrentAutoCycle(appContext, cycle)) return@execute
+                Log.i(DIAG_TAG, "RW_API START source=${if (cycle == null) "manual" else "automatic"} retry=$retry")
+                // No automatic-only connectivity precheck: try the same API as REFRESH.
                 val snapshot = fetchSnapshot(appContext)
                 synchronized(RETRY_LOCK) {
-                    if (!isCurrentAutoCycle(appContext, cycle)) return@synchronized
+                    if (cycle != null && !isCurrentAutoCycle(appContext, cycle)) return@synchronized
                     saveSnapshot(appContext, snapshot)
                     markAutoAttempt(appContext, success = true)
-                    invalidateAutoCycle(appContext)
+                    if (cycle != null) invalidateAutoCycle(appContext)
                     renderAll(appContext)
                     Log.i(DIAG_TAG, "RW_API SUCCESS")
                 }
             } catch (_: WidgetAuth.LoginRequired) {
                 synchronized(RETRY_LOCK) {
-                    if (isCurrentAutoCycle(appContext, cycle)) clearSession(appContext)
+                    if (cycle == null || isCurrentAutoCycle(appContext, cycle)) clearSession(appContext)
                 }
             } catch (error: Exception) {
                 synchronized(RETRY_LOCK) {
-                    if (!isCurrentAutoCycle(appContext, cycle)) return@synchronized
+                    if (cycle != null && !isCurrentAutoCycle(appContext, cycle)) return@synchronized
                     Log.w(DIAG_TAG, "RW_API FAIL retry=$retry type=${error.javaClass.simpleName}")
-                    if (retry < MAX_AUTO_RETRIES) {
-                        scheduleAutoRetry(appContext, cycle, retry + 1)
-                    } else {
-                        // Only the final failure changes UPDATED to the existing '!' marker.
-                        markAutoAttempt(appContext, success = false)
-                        invalidateAutoCycle(appContext)
-                        renderAll(appContext)
+                    // Publish the ! status immediately; check the same state at retry time.
+                    markAutoAttempt(appContext, success = false)
+                    if (cycle != null) {
+                        if (retry < MAX_AUTO_RETRIES && hasRefreshFailure(appContext)) {
+                            scheduleAutoRetry(appContext, cycle, retry + 1)
+                        } else {
+                            invalidateAutoCycle(appContext)
+                        }
                     }
+                    renderAll(appContext)
                 }
             } finally {
                 pendingResult.finish()
@@ -163,17 +161,12 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private fun networkReady(context: Context): Boolean {
-        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = manager.activeNetwork ?: return false
-        val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    private fun hasRefreshFailure(context: Context): Boolean {
+        val p = prefs(context)
+        return p.getLong(KEY_LAST_AUTO_ATTEMPT_AT, 0L) > 0L &&
+            !p.getBoolean(KEY_LAST_AUTO_ATTEMPT_OK, true)
     }
 
-    // A retry is a separate broadcast so the receiver does not sleep inside goAsync().
-    // The local handler targets 5 seconds while awake; the non-wakeup alarm is a
-    // durable backup if Android suspends or kills the process. The OS may defer it.
     private fun beginAutoCycle(context: Context): String = synchronized(RETRY_LOCK) {
         invalidateAutoCycle(context)
         val cycle = UUID.randomUUID().toString()
@@ -193,52 +186,88 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
 
     private fun scheduleAutoRetry(context: Context, cycle: String, retry: Int) {
         prefs(context).edit().putInt(KEY_RETRY_PENDING, retry).apply()
+        registerUnlockReceiver(context)
+        armRetry(context, cycle, retry)
+    }
+
+    // While locked, preserve the attempt without polling the network. The
+    // non-wakeup alarm is a backup for process death; USER_PRESENT resumes
+    // the pending failure after unlock when our process is still resident.
+    private fun armRetry(context: Context, cycle: String, retry: Int) {
+        RETRY_RUNNABLE?.let { MAIN_HANDLER.removeCallbacks(it) }
+        RETRY_RUNNABLE = null
         val intent = retryIntent(context, cycle, retry)
+        val active = isDeviceInActiveUse(context)
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pending = PendingIntent.getBroadcast(context, REQUEST_RETRY, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val at = SystemClock.elapsedRealtime() + RETRY_DELAY_MS
-        manager.set(AlarmManager.ELAPSED_REALTIME, at, pending)
-        MAIN_HANDLER.postDelayed({
-            if (isCurrentAutoCycle(context, cycle)) context.sendBroadcast(intent)
-        }, RETRY_DELAY_MS)
+        val delay = if (active) RETRY_DELAY_MS else LOCKED_RETRY_FALLBACK_MS
+        manager.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + delay, pending)
+        if (active) {
+            val task = Runnable {
+                if (isCurrentAutoCycle(context, cycle) && hasRefreshFailure(context)) {
+                    context.sendBroadcast(intent)
+                }
+            }
+            RETRY_RUNNABLE = task
+            MAIN_HANDLER.postDelayed(task, RETRY_DELAY_MS)
+        }
+    }
+
+    private fun resumePendingRetry(context: Context): Boolean = synchronized(RETRY_LOCK) {
+        val appContext = context.applicationContext
+        val cycle = prefs(appContext).getString(KEY_RETRY_CYCLE, null) ?: return@synchronized false
+        val retry = prefs(appContext).getInt(KEY_RETRY_PENDING, 0)
+        if (!WidgetAuth.hasSession(appContext) || !hasRefreshFailure(appContext) ||
+            retry !in 1..MAX_AUTO_RETRIES) return@synchronized false
+        registerUnlockReceiver(appContext)
+        armRetry(appContext, cycle, retry)
+        true
     }
 
     private fun claimRetry(context: Context, cycle: String, retry: Int): Boolean = synchronized(RETRY_LOCK) {
         if (retry !in 1..MAX_AUTO_RETRIES || !isCurrentAutoCycle(context, cycle) ||
-            prefs(context).getInt(KEY_RETRY_PENDING, 0) != retry) return@synchronized false
+            prefs(context).getInt(KEY_RETRY_PENDING, 0) != retry ||
+            !hasRefreshFailure(context)) return@synchronized false
+        if (!isDeviceInActiveUse(context)) {
+            // Do not consume an attempt while the display is off or the keyguard is locked.
+            registerUnlockReceiver(context)
+            armRetry(context.applicationContext, cycle, retry)
+            return@synchronized false
+        }
         prefs(context).edit().remove(KEY_RETRY_PENDING).apply()
+        RETRY_RUNNABLE?.let { MAIN_HANDLER.removeCallbacks(it) }
+        RETRY_RUNNABLE = null
         (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
             .cancel(alarmPendingIntent(context, ACTION_AUTO_RETRY, REQUEST_RETRY))
         true
     }
 
-    private fun invalidateAutoCycle(context: Context) = synchronized(RETRY_LOCK) {
-        prefs(context).edit().remove(KEY_RETRY_CYCLE).remove(KEY_RETRY_PENDING).apply()
-        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
-            .cancel(alarmPendingIntent(context, ACTION_AUTO_RETRY, REQUEST_RETRY))
+    private fun registerUnlockReceiver(context: Context) {
+        if (UNLOCK_REGISTERED) return
+        val app = context.applicationContext
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(UNLOCK_RECEIVER, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                app.registerReceiver(UNLOCK_RECEIVER, filter)
+            }
+            UNLOCK_REGISTERED = true
+        } catch (error: Exception) {
+            Log.w(DIAG_TAG, "RW_UNLOCK registration failed type=${error.javaClass.simpleName}")
+        }
     }
 
-    private fun manualRefreshAsync(context: Context) {
-        val appContext = context.applicationContext
-        val pendingResult = goAsync()
-
-        EXECUTOR.execute {
-            try {
-                val snapshot = fetchSnapshot(appContext)
-                saveSnapshot(appContext, snapshot)
-                markAutoAttempt(appContext, success = true)
-                renderAll(appContext)
-            } catch (_: WidgetAuth.LoginRequired) {
-                clearSession(appContext)
-            } catch (_: Exception) {
-                // '!'는 트리거 실패가 아니라 API 호출 실패만 의미한다.
-                // 기존 LAST_GOOD 데이터는 그대로 유지한다.
-                markAutoAttempt(appContext, success = false)
-                renderAll(appContext)
-            } finally {
-                pendingResult.finish()
-            }
+    private fun invalidateAutoCycle(context: Context) = synchronized(RETRY_LOCK) {
+        prefs(context).edit().remove(KEY_RETRY_CYCLE).remove(KEY_RETRY_PENDING).apply()
+        RETRY_RUNNABLE?.let { MAIN_HANDLER.removeCallbacks(it) }
+        RETRY_RUNNABLE = null
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+            .cancel(alarmPendingIntent(context, ACTION_AUTO_RETRY, REQUEST_RETRY))
+        if (UNLOCK_REGISTERED) {
+            try { context.applicationContext.unregisterReceiver(UNLOCK_RECEIVER) } catch (_: Exception) {}
+            UNLOCK_REGISTERED = false
         }
     }
 
@@ -884,8 +913,18 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
 
         private const val MAX_AUTO_RETRIES = 3
         private const val RETRY_DELAY_MS = 5_000L
+        private const val LOCKED_RETRY_FALLBACK_MS = 30_000L
         private val RETRY_LOCK = Any()
         private val MAIN_HANDLER = Handler(Looper.getMainLooper())
+        private var RETRY_RUNNABLE: Runnable? = null
+        private var UNLOCK_REGISTERED = false
+        private val UNLOCK_RECEIVER = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_USER_PRESENT) {
+                    RiverWatchWidgetProvider().resumePendingRetry(context.applicationContext)
+                }
+            }
+        }
         private val EXECUTOR = Executors.newSingleThreadExecutor()
 
         fun loginAccount(context: Context, email: String, password: String, callback: (Boolean)->Unit) {
