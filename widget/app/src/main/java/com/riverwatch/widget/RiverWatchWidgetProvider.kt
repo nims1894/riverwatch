@@ -18,6 +18,12 @@ import android.graphics.Typeface
 import android.os.Build
 import android.app.KeyguardManager
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import java.util.UUID
 import android.util.Log
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -63,7 +69,7 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
 
-        if (intent.action in listOf(ACTION_USER_PRESENT_FALLBACK, ACTION_MANUAL_SYNC) && !WidgetAuth.hasSession(context)) {
+        if (intent.action in listOf(ACTION_USER_PRESENT_FALLBACK, ACTION_MANUAL_SYNC, ACTION_AUTO_RETRY) && !WidgetAuth.hasSession(context)) {
             cancelSchedule(context)
             renderAll(context)
             return
@@ -81,10 +87,17 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
                 // 자동 갱신 여부에는 사용하지 않으며, 10분 Alarm 수신 시 항상 API를 시도한다.
                 val active = isDeviceInActiveUse(context)
                 Log.i(DIAG_TAG, "RW_ALARM ACTIVE=$active")
-                autoRefreshAsync(context)
+                autoRefreshAsync(context, beginAutoCycle(context), 0)
+            }
+
+            ACTION_AUTO_RETRY -> {
+                val cycle = intent.getStringExtra(EXTRA_RETRY_CYCLE) ?: return
+                val retry = intent.getIntExtra(EXTRA_RETRY_NUMBER, -1)
+                if (claimRetry(context, cycle, retry)) autoRefreshAsync(context, cycle, retry)
             }
 
             ACTION_MANUAL_SYNC -> {
+                invalidateAutoCycle(context)
                 Log.i(DIAG_TAG, "RW_MANUAL RECEIVED")
                 // 수동 REFRESH도 RiverWatch가 실제 실행된 것이므로
                 // 기존 자동 스케줄을 지우고 다음 10분 벽시계 슬롯부터 반복 예약한다.
@@ -105,34 +118,105 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
      * - 그 즉시 기존 자동 알람을 취소하고 다음 10분 벽시계 슬롯부터 10분 repeating 재등록.
      * - 이후 자동 Broadcast가 올 때마다 기존 repeating을 취소하고 다음 10분 슬롯으로 다시 정렬.
      * - 화면 ON/OFF 상태는 진단만 하며, 자동 Broadcast 수신 시 항상 API 갱신을 시도함.
-     * - API 성공/실패와 스케줄 유지 여부는 분리함. API 실패는 UPDATED의 ':'를 '!'로 표시.
+     * - API 성공/실패와 스케줄 유지 여부는 분리함. 자동 실패는 5초 간격으로 최대 3회 재시도하고,
+     *   마지막 실패 이후에만 UPDATED의 ':'를 '!'로 표시.
      * - non-wakeup + inexact이므로 목표 벽시계 시각과 실제 전달 시각은 다를 수 있음.
      */
-    private fun autoRefreshAsync(context: Context) {
+    private fun autoRefreshAsync(context: Context, cycle: String, retry: Int) {
         val appContext = context.applicationContext
         val pendingResult = goAsync()
 
         EXECUTOR.execute {
             try {
-                Log.i(DIAG_TAG, "RW_API START")
+                if (!isCurrentAutoCycle(appContext, cycle)) return@execute
+                Log.i(DIAG_TAG, "RW_API START retry=$retry")
+                if (!networkReady(appContext)) throw IllegalStateException("Network not ready")
                 val snapshot = fetchSnapshot(appContext)
-                saveSnapshot(appContext, snapshot)
-                markAutoAttempt(appContext, success = true)
-                renderAll(appContext)
-                Log.i(DIAG_TAG, "RW_API SUCCESS")
+                synchronized(RETRY_LOCK) {
+                    if (!isCurrentAutoCycle(appContext, cycle)) return@synchronized
+                    saveSnapshot(appContext, snapshot)
+                    markAutoAttempt(appContext, success = true)
+                    invalidateAutoCycle(appContext)
+                    renderAll(appContext)
+                    Log.i(DIAG_TAG, "RW_API SUCCESS")
+                }
             } catch (_: WidgetAuth.LoginRequired) {
-                clearSession(appContext)
-            } catch (_: Exception) {
-                Log.e(DIAG_TAG, "RW_API FAIL")
-                // 데이터는 기존 LAST_GOOD를 유지하되,
-                // UPDATED 시간은 실패한 API 시도 시각으로 바꾸고 ':' 대신 '!'로 표시한다.
-                markAutoAttempt(appContext, success = false)
-                renderAll(appContext)
+                synchronized(RETRY_LOCK) {
+                    if (isCurrentAutoCycle(appContext, cycle)) clearSession(appContext)
+                }
+            } catch (error: Exception) {
+                synchronized(RETRY_LOCK) {
+                    if (!isCurrentAutoCycle(appContext, cycle)) return@synchronized
+                    Log.w(DIAG_TAG, "RW_API FAIL retry=$retry type=${error.javaClass.simpleName}")
+                    if (retry < MAX_AUTO_RETRIES) {
+                        scheduleAutoRetry(appContext, cycle, retry + 1)
+                    } else {
+                        // Only the final failure changes UPDATED to the existing '!' marker.
+                        markAutoAttempt(appContext, success = false)
+                        invalidateAutoCycle(appContext)
+                        renderAll(appContext)
+                    }
+                }
             } finally {
-                // 다음 기회는 이미 AlarmManager의 repeating schedule에 등록되어 있다.
                 pendingResult.finish()
             }
         }
+    }
+
+    private fun networkReady(context: Context): Boolean {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    // A retry is a separate broadcast so the receiver does not sleep inside goAsync().
+    // The local handler targets 5 seconds while awake; the non-wakeup alarm is a
+    // durable backup if Android suspends or kills the process. The OS may defer it.
+    private fun beginAutoCycle(context: Context): String = synchronized(RETRY_LOCK) {
+        invalidateAutoCycle(context)
+        val cycle = UUID.randomUUID().toString()
+        prefs(context).edit().putString(KEY_RETRY_CYCLE, cycle).apply()
+        cycle
+    }
+
+    private fun isCurrentAutoCycle(context: Context, cycle: String): Boolean =
+        prefs(context).getString(KEY_RETRY_CYCLE, null) == cycle
+
+    private fun retryIntent(context: Context, cycle: String, retry: Int) =
+        Intent(context, RiverWatchWidgetProvider::class.java).apply {
+            action = ACTION_AUTO_RETRY
+            putExtra(EXTRA_RETRY_CYCLE, cycle)
+            putExtra(EXTRA_RETRY_NUMBER, retry)
+        }
+
+    private fun scheduleAutoRetry(context: Context, cycle: String, retry: Int) {
+        prefs(context).edit().putInt(KEY_RETRY_PENDING, retry).apply()
+        val intent = retryIntent(context, cycle, retry)
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pending = PendingIntent.getBroadcast(context, REQUEST_RETRY, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val at = SystemClock.elapsedRealtime() + RETRY_DELAY_MS
+        manager.set(AlarmManager.ELAPSED_REALTIME, at, pending)
+        MAIN_HANDLER.postDelayed({
+            if (isCurrentAutoCycle(context, cycle)) context.sendBroadcast(intent)
+        }, RETRY_DELAY_MS)
+    }
+
+    private fun claimRetry(context: Context, cycle: String, retry: Int): Boolean = synchronized(RETRY_LOCK) {
+        if (retry !in 1..MAX_AUTO_RETRIES || !isCurrentAutoCycle(context, cycle) ||
+            prefs(context).getInt(KEY_RETRY_PENDING, 0) != retry) return@synchronized false
+        prefs(context).edit().remove(KEY_RETRY_PENDING).apply()
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+            .cancel(alarmPendingIntent(context, ACTION_AUTO_RETRY, REQUEST_RETRY))
+        true
+    }
+
+    private fun invalidateAutoCycle(context: Context) = synchronized(RETRY_LOCK) {
+        prefs(context).edit().remove(KEY_RETRY_CYCLE).remove(KEY_RETRY_PENDING).apply()
+        (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+            .cancel(alarmPendingIntent(context, ACTION_AUTO_RETRY, REQUEST_RETRY))
     }
 
     private fun manualRefreshAsync(context: Context) {
@@ -396,6 +480,7 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         val inset = 11f
         // Rounded-corner safe inset for the header/footer text only.
         val edgeInset = 18f
+        val statusInset = inset + 7f
         val headerBaseline = 28f
         val footerLine = h - 36f
         val footerBaseline = h - 18f
@@ -444,11 +529,11 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
 
         // WIND remains within its own column, while the STATE badge is painted
         // after the radar so a long label may safely cover the compass edge.
-        text("STATE",inset,middleTop+12f,15f,muted,bold)
+        text("STATE",statusInset,middleTop+12f,15f,muted,bold)
         val stateText = if(targetCount > 0) key else "—"
-        val badgeWidth=minOf(w*.68f,w-2*inset,measure(stateText,22f,bold)+27f)
-        text("WIND",inset,middleTop+76f,15f,muted,bold)
-        val wx=inset+14f
+        val badgeWidth=minOf(w*.68f,w-2*statusInset,measure(stateText,22f,bold)+27f)
+        text("WIND",statusInset,middleTop+76f,15f,muted,bold)
+        val wx=statusInset+14f
         val wy=middleTop+98f
         circle(wx,wy,13.5f,wind,1.4f)
         if (lit > 0) {
@@ -458,7 +543,7 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
             canvas.restore()
         } else line(wx-4f,wy,wx+4f,wy,wind)
         val speedText = WidgetLabConfig.dailyTrendDisplay(dailyTrendPct)
-        val valueX = inset+32f
+        val valueX = statusInset+32f
         val unit="m/sec"
         val unitSize=12.5f
         val unitWidth=measure(unit,unitSize)
@@ -475,9 +560,9 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         // Compass and decorative targets are a single snapshot. No timers, services,
         // runtime animation frames, or additional network requests.
         fill(Color.rgb(11,34,50)); canvas.drawCircle(cx,cy,radius,p)
-        for(r in floatArrayOf(radius*.32f,radius*.58f,radius*.82f,radius)) circle(cx,cy,r,alpha(if(r==radius) muted else cyan,if(r==radius) 175 else 52),.7f)
-        line(cx-radius,cy,cx+radius,cy,alpha(muted,95),.6f)
-        line(cx,cy-radius,cx,cy+radius,alpha(muted,95),.6f)
+        for(r in floatArrayOf(radius*.32f,radius*.58f,radius*.82f,radius)) circle(cx,cy,r,alpha(if(r==radius) muted else cyan,if(r==radius) 210 else 85),if(r==radius) 1.2f else .95f)
+        line(cx-radius,cy,cx+radius,cy,alpha(muted,130),.95f)
+        line(cx,cy-radius,cx,cy+radius,alpha(muted,130),.95f)
         // Phase advances only when the last successful data snapshot changes.
         val phase = ((lastGoodAt / 60000L) % 360).toFloat()
         val scan = (phase - 30f) % 360f
@@ -488,13 +573,13 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
                 canvas.drawArc(disk,scan-(i+1)*3.5f,3.6f,true,p)
             }
             val sr=Math.toRadians(scan.toDouble())
-            line(cx,cy,cx+(kotlin.math.cos(sr)*radius).toFloat(),cy+(kotlin.math.sin(sr)*radius).toFloat(),alpha(tone,220),.9f)
+            line(cx,cy,cx+(kotlin.math.cos(sr)*radius).toFloat(),cy+(kotlin.math.sin(sr)*radius).toFloat(),alpha(tone,230),1.3f)
         }
         for(i in 0 until 48) {
             val angle=i*Math.PI/24
             val inner=radius-(if(i%6==0) 5f else 2.4f)
             val c=kotlin.math.cos(angle).toFloat(); val s=kotlin.math.sin(angle).toFloat()
-            line(cx+c*inner,cy+s*inner,cx+c*radius,cy+s*radius,alpha(muted,if(i%6==0) 220 else 120),if(i%6==0) 1f else .6f)
+            line(cx+c*inner,cy+s*inner,cx+c*radius,cy+s*radius,alpha(muted,if(i%6==0) 240 else 155),if(i%6==0) 1.4f else .9f)
         }
         centered("N",cx,cy-radius-10f,13.5f,muted,bold)
         centered("E",cx+radius+10f,cy,13.5f,muted,bold)
@@ -512,15 +597,16 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         }
         canvas.save();canvas.translate(cx,cy);canvas.rotate(heading)
         val arrow=android.graphics.Path().apply { moveTo(17f,0f);lineTo(-12f,-10f);lineTo(-5f,0f);lineTo(-12f,10f);close() }
-        fill(Color.rgb(137,235,249));canvas.drawPath(arrow,p);canvas.restore()
+        fill(Color.rgb(137,235,249));canvas.drawPath(arrow,p)
+        stroke(Color.rgb(137,235,249),1.1f);canvas.drawPath(arrow,p);canvas.restore()
 
         // Foreground state badge: opaque base hides any radar geometry beneath
         // long labels, then the original tint, border, dot and text are painted.
-        rounded(inset,middleTop+19f,inset+badgeWidth,middleTop+50f,5f,hudBg)
-        rounded(inset,middleTop+19f,inset+badgeWidth,middleTop+50f,5f,alpha(tone,27))
-        rounded(inset,middleTop+19f,inset+badgeWidth,middleTop+50f,5f,alpha(tone,215),true)
-        dot(inset+10f,middleTop+34.5f,3.8f,tone)
-        text(stateText,inset+18f,middleTop+42f,22f,tone,bold,badgeWidth-22f)
+        rounded(statusInset,middleTop+19f,statusInset+badgeWidth,middleTop+50f,5f,hudBg)
+        rounded(statusInset,middleTop+19f,statusInset+badgeWidth,middleTop+50f,5f,alpha(tone,27))
+        rounded(statusInset,middleTop+19f,statusInset+badgeWidth,middleTop+50f,5f,alpha(tone,215),true)
+        dot(statusInset+10f,middleTop+34.5f,3.8f,tone)
+        text(stateText,statusInset+18f,middleTop+42f,22f,tone,bold,badgeWidth-22f)
 
         // Footer is isolated; shrink long date/gap strings within their available
         // width rather than moving onto the refresh control.
@@ -721,6 +807,7 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
     }
 
     private fun cancelSchedule(context: Context) {
+        invalidateAutoCycle(context)
         val alarms = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         alarms.cancel(alarmPendingIntent(context,ACTION_HOURLY_SYNC_LEGACY,REQUEST_HOURLY))
         alarms.cancel(alarmPendingIntent(context,ACTION_USER_PRESENT_FALLBACK,REQUEST_FALLBACK))
@@ -777,18 +864,28 @@ class RiverWatchWidgetProvider : AppWidgetProvider() {
         private const val KEY_LAST_AUTO_ATTEMPT_AT = "last_auto_attempt_at"
         private const val KEY_LAST_AUTO_ATTEMPT_OK = "last_auto_attempt_ok"
         private const val KEY_BOOTSTRAP_COMPLETE = "bootstrap_complete"
+        private const val KEY_RETRY_CYCLE = "retry_cycle"
+        private const val KEY_RETRY_PENDING = "retry_pending"
 
         private const val ACTION_HOURLY_SYNC_LEGACY = "com.riverwatch.widget.HOURLY_SYNC"
         private const val ACTION_USER_PRESENT_FALLBACK = "com.riverwatch.widget.USER_PRESENT_FALLBACK"
         private const val ACTION_MANUAL_SYNC = "com.riverwatch.widget.MANUAL_SYNC"
+        private const val ACTION_AUTO_RETRY = "com.riverwatch.widget.AUTO_RETRY"
+        private const val EXTRA_RETRY_CYCLE = "retry_cycle_id"
+        private const val EXTRA_RETRY_NUMBER = "retry_number"
 
         private const val REQUEST_HOURLY = 2200
         private const val REQUEST_FALLBACK = 2201
         private const val REQUEST_MANUAL = 2190
+        private const val REQUEST_RETRY = 2202
         private const val REQUEST_OPEN_RIVERWATCH = 2180
         private const val BOOTSTRAP_INTERVAL_MS = 1L * 60L * 1000L
         private const val REFRESH_INTERVAL_MS = 10L * 60L * 1000L
 
+        private const val MAX_AUTO_RETRIES = 3
+        private const val RETRY_DELAY_MS = 5_000L
+        private val RETRY_LOCK = Any()
+        private val MAIN_HANDLER = Handler(Looper.getMainLooper())
         private val EXECUTOR = Executors.newSingleThreadExecutor()
 
         fun loginAccount(context: Context, email: String, password: String, callback: (Boolean)->Unit) {

@@ -11,8 +11,8 @@ android {
         applicationId = "com.riverwatch.widget.secure"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.7.2-secure"
+        versionCode = 12
+        versionName = "0.7.3-secure"
     }
 
     compileOptions {
