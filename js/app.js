@@ -5527,7 +5527,8 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const yy=n.y*cx-zz*sx,z=n.y*sx+zz*cx;
             // Gentle perspective: near nodes project slightly larger, far nodes
             // slightly smaller, with the sphere's 1:1 silhouette unchanged.
-            const perspective=1/(1-z*.12);
+            // Normalize perspective to retain the circular projected silhouette.
+            const perspective=Math.sqrt(1-.20*.20)/(1-z*.20);
             return {x:x+xx*r*perspective,y:y+yy*r*perspective,z};
         });
         const clock=t%total;
@@ -5550,7 +5551,9 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const computeGain=phase<=0?0:!signal?1:networkAge<0?Math.min(1,-networkAge/.18):Math.max(0,Math.min(1,(networkAge-1.4)/.18));
         const computeColor='#daf4ff';
         // Symbolic trial-development satellite: one orbiting node in a pitched plane.
-        const orbitR=30.5,orbitTilt=.99,orbitRoll=-.47,orbitAngle=t*2*pi/7.5+.12;
+        // Reverse the orbital parameter: its angular-momentum vector now points
+        // toward the sphere's spin-axis hemisphere (prograde, not retrograde).
+        const orbitR=30.5,orbitTilt=.99,orbitRoll=-.47,orbitAngle=.12-t*2*pi/7.5;
         const satU=orbitR*Math.cos(orbitAngle),satV=orbitR*Math.sin(orbitAngle)*Math.cos(orbitTilt);
         const satZ=Math.sin(orbitAngle)*Math.sin(orbitTilt);
         const satX=x+satU*Math.cos(orbitRoll)-satV*Math.sin(orbitRoll);
@@ -5633,18 +5636,26 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             c.globalAlpha=alpha;c.strokeStyle=color;c.lineWidth=width;
             c.beginPath();c.ellipse(ex,ey,rx,ry,angle,0,pi*2);c.stroke();
         }
-        // Restrained projection from the existing First Mate pedestal.
-        // Light remains local to the hologram assembly, not the health gauges.
-        const projectionPulse=.80+.20*Math.sin(t*.85);
-        const beam=c.createLinearGradient(x,y+25,x,y+8);
-        beam.addColorStop(0,'rgba(97,226,247,.12)');
-        beam.addColorStop(.46,'rgba(69,187,226,.055)');
+        // A brighter local projector gives the transparent sphere a visible
+        // point of origin. Keep the light below the middle of the sphere.
+        const projectionPulse=.86+.14*Math.sin(t*.85);
+        const beam=c.createLinearGradient(x,y+25,x,y+6);
+        beam.addColorStop(0,'rgba(108,234,253,.25)');
+        beam.addColorStop(.32,'rgba(69,187,226,.12)');
         beam.addColorStop(1,'rgba(69,187,226,0)');
         c.globalAlpha=projectionPulse;c.fillStyle=beam;
-        c.beginPath();c.moveTo(x-6,y+25);c.lineTo(x-15,y+8);c.lineTo(x+15,y+8);c.lineTo(x+6,y+25);c.closePath();c.fill();
-        ellipse(x,y+25,25,4.4,0,'#65d8f1',.47,.75);
-        ellipse(x,y+25,16,2.5,0,'#65d8f1',.34,.6);
-        ellipse(x,y+25,7.2,1.5,0,'#aff4ff',.35*projectionPulse,.55);
+        c.beginPath();c.moveTo(x-5,y+25);c.lineTo(x-16,y+6);c.lineTo(x+16,y+6);c.lineTo(x+5,y+25);c.closePath();c.fill();
+        const beamLine=c.createLinearGradient(x,y+25,x,y+7);
+        beamLine.addColorStop(0,'rgba(141,239,255,.51)');beamLine.addColorStop(1,'rgba(80,205,244,0)');
+        line([[x-3,y+24],[x-13,y+9]],beamLine,.7,projectionPulse);
+        line([[x+3,y+24],[x+13,y+9]],beamLine,.7,projectionPulse);
+        ellipse(x,y+25,25,4.4,0,'#65d8f1',.67,.85);
+        ellipse(x,y+25,16,2.5,0,'#65d8f1',.48,.7);
+        ellipse(x,y+25,7.2,1.5,0,'#aff4ff',.52*projectionPulse,.7);
+        const projectorGlow=c.createRadialGradient(x,y+25,0,x,y+25,7);
+        projectorGlow.addColorStop(0,'rgba(153,245,255,.43)');projectorGlow.addColorStop(1,'rgba(85,210,249,0)');
+        c.globalAlpha=projectionPulse;c.fillStyle=projectorGlow;c.beginPath();c.ellipse(x,y+25,8,2.8,0,0,2*pi);c.fill();
+        dot(x,y+25,.95,'#d6faff',.68*projectionPulse);
         ellipse(x,y,26,11,.52+Math.sin(t*.13)*.26,'#51e0ff',.12,.55);
         // Back half is drawn behind the neural mesh; front half is drawn after it.
         function satelliteOrbit(front){
@@ -5674,26 +5685,26 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             c.save();c.beginPath();c.arc(x,y,r,0,2*pi);c.clip();
             const gradient=c.createLinearGradient(x-scanRx,scanY,x+scanRx,scanY);
             gradient.addColorStop(0,'rgba(95,224,245,0)');
-            gradient.addColorStop(.22,'rgba(95,224,245,.31)');
-            gradient.addColorStop(.52,'rgba(168,245,255,.36)');
-            gradient.addColorStop(.83,'rgba(95,224,245,.25)');
+            gradient.addColorStop(.22,'rgba(95,224,245,.55)');
+            gradient.addColorStop(.52,'rgba(168,245,255,.73)');
+            gradient.addColorStop(.83,'rgba(95,224,245,.46)');
             gradient.addColorStop(1,'rgba(95,224,245,0)');
-            c.globalAlpha=(front?.64:.30)*(ack>0?.7:1);c.strokeStyle=gradient;c.lineWidth=front?.68:.48;
+            c.globalAlpha=(front?.79:.32)*(ack>0?.75:1);c.strokeStyle=gradient;c.lineWidth=front?.90:.52;
             c.beginPath();c.ellipse(x,scanY,scanRx,scanRy,0,front?0:pi,front?pi:2*pi);c.stroke();
             c.restore();
         }
         sphereScan(false);
-        edges.slice().sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z)).forEach(([i,j])=>{
+        function paintMeshEdge(i,j){
             const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
             const pulse=signal&&networkAge>=0&&networkAge<1.4&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(networkAge-(k*.23+.18))<.24);
             const k=computeChain.findIndex((n,k)=>k<computeChain.length-1&&((n===i&&computeChain[k+1]===j)||(n===j&&computeChain[k+1]===i)));
             const local=k<0?0:computeGain*Math.max(0,1-Math.abs(computeAge-(k*.23+.18))/.26);
             const light=lightAt((a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2);
-            const alpha=(.125+.685*Math.pow(depth,1.12))*light;
-            const weight=.49+.37*Math.pow(depth,1.25);
-            line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:local>.15?computeColor:depth>.52?'#b0f1ff':'#4da6c6',pulse?1.12:weight+local*.28,pulse?.98:Math.min(1,Math.max(alpha,local*.76)));
-        });
-        pos.map((p,i)=>({p,i})).sort((a,b)=>a.p.z-b.p.z).forEach(({p,i})=>{
+            const alpha=(.14+.69*Math.pow(depth,1.20))*light;
+            const weight=.46+.43*Math.pow(depth,1.25);
+            line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:local>.15?computeColor:depth>.52?'#b8f4ff':'#469bc4',pulse?1.12:weight+local*.28,pulse?.98:Math.min(1,Math.max(alpha,local*.76)));
+        }
+        function paintMeshNode(p,i){
             const node=nodes[i],depth=(p.z+1)/2;
             const k=ev.chain.indexOf(i);
             const wave=signal&&networkAge>=0&&k>=0?Math.max(0,1-Math.abs(networkAge-(k*.23+.08))/.28):0;
@@ -5701,13 +5712,21 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const local=localK<0?0:computeGain*Math.max(0,1-Math.abs(computeAge-(localK*.23+.08))/.26)*.72;
             const twinkle=phase>0?Math.pow(Math.max(0,Math.sin(t*(.96+(i%7)*.12)+node.flicker)),18)*.22:0;
             const pulse=Math.max(wave,local,twinkle);
-            const size=node.size*(.94+.30*depth)+pulse*.62;
+            const size=node.size*(.83+.46*depth)+pulse*.62;
             if(wave>.30){c.shadowColor=sourceColor;c.shadowBlur=2.0+wave*2;}
             else if(local>.30){c.shadowColor=computeColor;c.shadowBlur=1.5+local;}
             const light=lightAt(p.x,p.y,p.z);
-            dot(p.x,p.y,size,wave>.25?sourceColor:local>.22?computeColor:depth>.52?'#c0f5ff':'#65bbd6',Math.min(1,node.bright*(.43+.65*Math.pow(depth,1.1))*light+pulse*.78));
+            dot(p.x,p.y,size,wave>.25?sourceColor:local>.22?computeColor:depth>.52?'#d1faff':'#59b1d1',Math.min(1,node.bright*(.43+.65*Math.pow(depth,1.1))*light+pulse*.78));
             c.shadowBlur=0;
-        });
+        }
+        // Painter's depth order combines nodes and edges so distant nodes never
+        // always overpaint the near mesh. All 128 nodes remain in the model.
+        const meshPrimitives=edges.map(([i,j])=>({z:(pos[i].z+pos[j].z)/2,i,j}))
+            .concat(pos.map((p,i)=>({z:p.z,i,j:-1}))).sort((a,b)=>a.z-b.z);
+        for(const part of meshPrimitives){
+            if(part.j<0)paintMeshNode(pos[part.i],part.i);
+            else paintMeshEdge(part.i,part.j);
+        }
         sphereScan(true);
         satelliteOrbit(true);satelliteNode(true);
         // The HTML label acknowledges arrival, not a real data refresh or command.
