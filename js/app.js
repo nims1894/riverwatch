@@ -5444,6 +5444,141 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         }
     }
 
+    // FIRST MATE · cosmetic telemetry, using the existing visible-only cluster clock.
+    // Stable, irregular 3D graph: no financial or health inputs are modified.
+    const rwFirstMateModel = (() => {
+        let seed = 0x4d415445;
+        const random = () => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed / 4294967296;
+        };
+        const nodes = [], edges = [], links = [];
+        for (let i = 0; i < 76; i++) {
+            const z = random() * 2 - 1, a = random() * Math.PI * 2;
+            const radial = i < 49 ? .88 + random() * .12 : .22 + random() * .59;
+            const xy = Math.sqrt(1-z*z) * radial;
+            nodes.push({x: xy*Math.cos(a), y: xy*Math.sin(a), z:z*radial,
+                size:.55 + Math.pow(random(),2)*1.05, bright:.48+random()*.48});
+            links.push([]);
+        }
+        for (let i=0;i<nodes.length;i++){
+            const u=nodes[i];
+            const nearest=nodes.map((v,j)=>({j,d:(u.x-v.x)**2+(u.y-v.y)**2+(u.z-v.z)**2}))
+                .filter(v=>v.j!==i).sort((a,b)=>a.d-b.d);
+            const count=2+Math.floor(random()*3);
+            for(const {j} of nearest.slice(0,count)){
+                if(links[i].includes(j))continue;
+                edges.push([i,j]);links[i].push(j);links[j].push(i);
+            }
+        }
+        let total=0;
+        const events=Array.from({length:36},(_,i)=>{
+            const start=total; total+=4.6+random()*3.9;
+            let n=Math.floor(random()*nodes.length),chain=[n];
+            for(let k=0;k<4;k++){
+                const next=links[n].filter(j=>!chain.includes(j));
+                if(!next.length)break;
+                n=next[Math.floor(random()*next.length)];chain.push(n);
+            }
+            return {start,chain,target:(i+Math.floor(random()*2))%3};
+        });
+        return {nodes,edges,events,total};
+    })();
+
+    function rwDrawFirstMate(c, phase, tones, values) {
+        const {nodes,edges,events,total}=rwFirstMateModel;
+        const x=284,y=55,r=20,pi=Math.PI;
+        const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+        const t=reduced?0:Math.max(0,phase);
+        const cy=Math.cos(t*2*pi/53),sy=Math.sin(t*2*pi/53);
+        const cx=Math.cos(.28+Math.sin(t*.06)*.17),sx=Math.sin(.28+Math.sin(t*.06)*.17);
+        const pos=nodes.map(n=>{
+            const xx=n.x*cy+n.z*sy,zz=-n.x*sy+n.z*cy;
+            const yy=n.y*cx-zz*sx,z=n.y*sx+zz*cx;
+            return {x:x+xx*r,y:y+yy*r,z};
+        });
+        const clock=t%total;
+        let ev=events[0]; for(const event of events){if(event.start>clock)break;ev=event;}
+        const age=clock-ev.start;
+        const active=(!reduced&&phase>0)?ev.target:-1;
+        const signal=active>=0&&Number.isFinite(values[active]);
+        const routes=[
+            [[283,77],[267,67],[253,58],[149,58],[127,67],[88,96],[49,96]],
+            [[283,77],[265,69],[249,69],[246,65]],
+            [[283,77],[298,73],[312,88],[328,96],[351,96]]
+        ];
+        function line(points,color,width,alpha){
+            c.globalAlpha=alpha;c.beginPath();points.forEach((p,i)=>i?c.lineTo(...p):c.moveTo(...p));
+            c.strokeStyle=color;c.lineWidth=width;c.stroke();
+        }
+        function dot(x,y,r,color,alpha){
+            c.globalAlpha=alpha;c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,pi*2);c.fill();
+        }
+        function along(points,q){
+            const lengths=points.slice(1).map((p,i)=>Math.hypot(p[0]-points[i][0],p[1]-points[i][1]));
+            let d=q*lengths.reduce((s,v)=>s+v,0);
+            for(let i=0;i<lengths.length;i++){
+                if(d<=lengths[i]||i===lengths.length-1){
+                    const f=Math.max(0,Math.min(1,d/lengths[i]));
+                    return [points[i][0]+(points[i+1][0]-points[i][0])*f,points[i][1]+(points[i+1][1]-points[i][1])*f];
+                }
+                d-=lengths[i];
+            }
+        }
+        c.save();c.lineCap='round';c.lineJoin='round';
+        // Fine traces follow the existing rails; only one transient packet at a time.
+        routes.forEach((route,i)=>{
+            const color=tones[i]||'#67d9f5';
+            line(route,color,.55,.20);
+            for(const p of route.slice(1,-1))dot(...p,.60,color,.27);
+            if(signal&&active===i&&age>1.05&&age<3.5){
+                const q=Math.min(1,(age-1.05)/1.65);
+                if(q<1){
+                    const tail=Array.from({length:12},(_,j)=>along(route,Math.max(0,q-j*.014)));
+                    for(let j=0;j<tail.length-1;j++)line([tail[j],tail[j+1]],color,1.1-j*.04,.72*(1-j/12));
+                    const head=along(route,q);c.shadowColor=color;c.shadowBlur=5;
+                    dot(...head,1.5,'#d5fffc',.95);c.shadowBlur=0;
+                }else{
+                    const end=route.at(-1),fade=Math.max(0,1-(age-2.7)/.8);
+                    dot(...end,2.3,color,.6*fade);
+                    c.globalAlpha=.45*fade;c.strokeStyle=color;c.lineWidth=.8;
+                    c.beginPath();c.arc(...end,2+5*(1-fade),0,pi*2);c.stroke();
+                }
+            }
+        });
+        c.globalAlpha=1;
+        const halo=c.createRadialGradient(x,y,4,x,y,30);
+        halo.addColorStop(0,'rgba(30,154,205,.16)');halo.addColorStop(.65,'rgba(28,144,200,.06)');halo.addColorStop(1,'rgba(28,144,200,0)');
+        c.fillStyle=halo;c.fillRect(x-30,y-30,60,60);
+        // The projection base and separate, tilted orbital arcs never distort the sphere.
+        function ellipse(ex,ey,rx,ry,angle,color,alpha,width){
+            c.globalAlpha=alpha;c.strokeStyle=color;c.lineWidth=width;
+            c.beginPath();c.ellipse(ex,ey,rx,ry,angle,0,pi*2);c.stroke();
+        }
+        ellipse(x,y+22,23,4.1,0,'#65d8f1',.35,.65);
+        ellipse(x,y+22,15,2.5,0,'#65d8f1',.23,.55);
+        ellipse(x,y,25,8,-.42+Math.sin(t*.11)*.18,'#66d9f4',.26,.65);
+        ellipse(x,y,24,10,.52+Math.sin(t*.08)*.2,'#51e0ff',.13,.55);
+        edges.slice().sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z)).forEach(([i,j])=>{
+            const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
+            const pulse=!reduced&&phase>0&&age<1.6&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(age-(k*.28+.22))<.32);
+            line([[a.x,a.y],[b.x,b.y]],pulse?'#c8fffd':'#5bdbf5',pulse?.95:.48,pulse?.87:.13+.49*depth);
+        });
+        pos.map((p,i)=>({p,i})).sort((a,b)=>a.p.z-b.p.z).forEach(({p,i})=>{
+            const node=nodes[i],depth=(p.z+1)/2;
+            const k=ev.chain.indexOf(i);
+            const pulse=!reduced&&phase>0&&k>=0?Math.max(0,1-Math.abs(age-(k*.28+.10))/.36):0;
+            const size=node.size*(.78+.34*depth)+pulse*.65;
+            if(pulse>.15||depth>.65&&node.size>1.05){c.shadowColor='#61e8ff';c.shadowBlur=pulse>.15?5+pulse*4:2.5;}
+            dot(p.x,p.y,size,pulse>.4?'#e1ffff':depth>.5?'#76e9ff':'#3b96b9',Math.min(1,node.bright*(.35+.65*depth)+pulse*.7));
+            c.shadowBlur=0;
+        });
+        c.globalAlpha=.65;c.fillStyle='#8fcbd9';c.font='600 7.4px system-ui,sans-serif';c.textAlign='left';
+        c.fillText('FIRST MATE',313,55,76);
+        c.restore();
+    }
+
+
     function drawDigitalCluster(cv, values, states, tones, p=1, sel=-1, phase=0){
     const names=["River","Voyage","Boat"],pi=Math.PI;
     const c=cv.getContext('2d'),white='#f3fbff',grey='#9bb2ca'
@@ -5538,6 +5673,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
     wing(0);wing(2)
     arc(200,120,75,0,pi*2,'#284859',1)
     dial(1,200,120,69,true)
+    rwDrawFirstMate(c, phase, tones, values);
     states.forEach((state,i)=>{
     let x=[66,200,334][i],words=[]
     for(const word of (typeof rwTranslate === "function" ? rwTranslate(state) : state).split(' ')){
