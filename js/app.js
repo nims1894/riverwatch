@@ -5507,6 +5507,9 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const age=clock-ev.start;
         const active=phase>0?ev.target:-1;
         const signal=active>=0&&Number.isFinite(values[active]);
+        // Identity colors are independent of diagnostic/status colors on health gauges.
+        const sourceColors=['#45d9ff','#ffd27e','#62efb8']; // River / Voyage / Boat
+        const sourceColor=signal?sourceColors[active]:'#9bd8e5';
         // Telemetry is collected FROM each health gauge TO the First Mate.
         const routes=[
             [[49,96],[88,96],[127,67],[149,58],[253,58],[267,67],[283,77]],
@@ -5514,6 +5517,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             [[351,96],[328,96],[312,88],[298,73],[283,77]]
         ];
         const launch=.35, arrival=1.70, networkAge=age-arrival;
+        const ack=signal&&networkAge>=0&&networkAge<.92?Math.pow(1-networkAge/.92,.72):0;
         function line(points,color,width,alpha){
             c.globalAlpha=alpha;c.beginPath();points.forEach((p,i)=>i?c.lineTo(...p):c.moveTo(...p));
             c.strokeStyle=color;c.lineWidth=width;c.stroke();
@@ -5535,10 +5539,11 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         c.save();c.lineCap='round';c.lineJoin='round';
         // Collect one decorative telemetry packet at a time; incoming pulse then neural activity.
         routes.forEach((route,i)=>{
-            const color=tones[i]||'#67d9f5';
-            line(route,color,1.6,.08);
-            line(route,color,.65,.28);
-            for(const p of route.slice(1,-1))dot(...p,.60,color,.27);
+            const color=sourceColors[i];
+            const rail=tones[i]||'#67d9f5';
+            line(route,rail,1.6,.06);
+            line(route,rail,.65,.23);
+            for(const p of route.slice(1,-1))dot(...p,.60,rail,.22);
             if(signal&&active===i&&age<.60){
                 const f=Math.max(0,1-Math.abs(age-.27)/.33),source=route[0];
                 dot(...source,2.3,color,.58*f);
@@ -5550,8 +5555,9 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
                 if(q<1){
                     const tail=Array.from({length:16},(_,j)=>along(route,Math.max(0,q-j*.018)));
                     for(let j=0;j<tail.length-1;j++)line([tail[j],tail[j+1]],color,1.4-j*.045,.88*(1-j/16));
-                    const head=along(route,q);c.shadowColor=color;c.shadowBlur=8;
-                    dot(...head,2.0,'#d5fffc',.99);c.shadowBlur=0;
+                    const head=along(route,q);c.shadowColor=color;c.shadowBlur=4;
+                    dot(...head,2.0,color,.99);c.shadowBlur=0;
+                    dot(...head,.65,'#eefeff',.76);
                 }else{
                     const end=route.at(-1),fade=Math.max(0,1-networkAge/.65);
                     dot(...end,3.0,color,.75*fade);
@@ -5562,17 +5568,10 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         });
         c.globalAlpha=1;
         const halo=c.createRadialGradient(x,y,5,x,y,32);
-        halo.addColorStop(0,'rgba(30,154,205,.24)');halo.addColorStop(.65,'rgba(28,144,200,.11)');halo.addColorStop(1,'rgba(28,144,200,0)');
+        halo.addColorStop(0,'rgba(30,154,205,.048)');halo.addColorStop(.65,'rgba(28,144,200,.022)');halo.addColorStop(1,'rgba(28,144,200,0)');
         c.fillStyle=halo;c.fillRect(x-32,y-32,64,64);
-        // Translucent volume + soft rim: the full 1:1 sphere remains perceptible
-        // even when individual rear nodes are occluded by the foreground network.
-        const volume=c.createRadialGradient(x-r*.30,y-r*.33,1,x,y,r);
-        volume.addColorStop(0,'rgba(34,126,167,.27)');
-        volume.addColorStop(.68,'rgba(11,64,99,.19)');
-        volume.addColorStop(.92,'rgba(29,124,163,.17)');
-        volume.addColorStop(1,'rgba(100,222,248,.26)');
-        dot(x,y,r,volume,1);
-        c.globalAlpha=.28;c.strokeStyle='#6cddf3';c.lineWidth=.55;
+        // No translucent volume fill: only the clear network and faint rim remain.
+        c.globalAlpha=.17;c.strokeStyle='#6cddf3';c.lineWidth=.50;
         c.beginPath();c.arc(x,y,r,.18*pi,1.92*pi);c.stroke();
         // The projection base and separate, tilted orbital arcs never distort the sphere.
         function ellipse(ex,ey,rx,ry,angle,color,alpha,width){
@@ -5586,21 +5585,23 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         edges.slice().sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z)).forEach(([i,j])=>{
             const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
             const pulse=signal&&networkAge>=0&&networkAge<1.4&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(networkAge-(k*.23+.18))<.24);
-            line([[a.x,a.y],[b.x,b.y]],pulse?'#d6fffd':depth>.55?'#86e9fc':'#4db1cd',pulse?1.05:.49,pulse?.96:.08+.51*depth);
+            const alpha=depth>.52?.28+.5*(depth-.52)/.48:.045+.15*depth/.52;
+            line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:depth>.52?'#9be9f9':'#3989a7',pulse?1.05:.49,pulse?.96:alpha);
         });
         pos.map((p,i)=>({p,i})).sort((a,b)=>a.p.z-b.p.z).forEach(({p,i})=>{
             const node=nodes[i],depth=(p.z+1)/2;
             const k=ev.chain.indexOf(i);
             const wave=signal&&networkAge>=0&&k>=0?Math.max(0,1-Math.abs(networkAge-(k*.23+.08))/.28):0;
-            const twinkle=phase>0?Math.pow(Math.max(0,Math.sin(t*(.96+(i%7)*.12)+node.flicker)),18)*.38:0;
+            const twinkle=phase>0?Math.pow(Math.max(0,Math.sin(t*(.96+(i%7)*.12)+node.flicker)),18)*.22:0;
             const pulse=Math.max(wave,twinkle);
-            const size=node.size*(.74+.32*depth)+pulse*.64;
-            if(pulse>.28){c.shadowColor='#61e8ff';c.shadowBlur=2.5+pulse*2;}
-            dot(p.x,p.y,size,pulse>.4?'#efffff':depth>.5?'#9cefff':'#439dbb',Math.min(1,node.bright*(.38+.62*depth)+pulse*.76));
+            const size=node.size*(.70+.36*depth)+pulse*.60;
+            if(wave>.30){c.shadowColor=sourceColor;c.shadowBlur=2.0+wave*2;}
+            dot(p.x,p.y,size,wave>.25?sourceColor:depth>.52?'#abedfc':'#398aa4',Math.min(1,node.bright*(.18+.74*Math.pow(depth,1.45))+pulse*.72));
             c.shadowBlur=0;
         });
-        // Label is real HTML text over the canvas, not rasterized into the HUD.
+        // The HTML label acknowledges arrival, not a real data refresh or command.
         c.restore();
+        return {color:sourceColor,ack};
     }
 
 
@@ -5699,7 +5700,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
     wing(0);wing(2)
     arc(200,120,75,0,pi*2,'#284859',1)
     dial(1,200,120,69,true)
-    rwDrawFirstMate(c, phase, tones, values);
+    const mateAck=rwDrawFirstMate(c, phase, tones, values);
     states.forEach((state,i)=>{
     let x=[66,200,334][i],words=[]
     for(const word of (typeof rwTranslate === "function" ? rwTranslate(state) : state).split(' ')){
@@ -5710,6 +5711,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
     if(sel===i)path([[x-28,226],[x+28,226]],tones[i],2)
     words.forEach((w,j)=>txt(w,x,words.length>1?199+j*12:210,10.5,tones[i],700,'center',125))
     })
+    return mateAck;
     }
 
     function renderDigitalCluster() {
@@ -5735,7 +5737,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
     #healthMatrixSummary .health-summary-row{display:none!important}
     #healthMatrixSummary .rw-cluster{position:relative;overflow:hidden;border-radius:14px;background:#061322;width:100%;max-width:600px;margin:0 auto}
     #healthMatrixSummary .rw-cluster canvas{display:block;width:100%;height:auto;aspect-ratio:2/1}
-    #healthMatrixSummary .rw-first-mate-label{position:absolute;left:78.25%;top:10.5%;transform:translateY(-50%);color:#a4d4df;font:650 8px/1.1 system-ui,sans-serif;letter-spacing:.015em;white-space:nowrap;pointer-events:none;z-index:1}
+    #healthMatrixSummary .rw-first-mate-label{position:absolute;left:77.6%;top:10.5%;transform:translateY(-50%);box-sizing:border-box;padding:2px 4px;border:1px solid #315365;border-radius:5px;background:rgba(7,23,35,.36);color:#a4d4df;font:650 8px/1.1 system-ui,sans-serif;letter-spacing:.015em;white-space:nowrap;pointer-events:none;z-index:1;text-align:center;color:color-mix(in srgb,#a4d4df,var(--rw-mate-tint,#a4d4df) var(--rw-mate-ack,0%));border-color:color-mix(in srgb,#315365,var(--rw-mate-tint,#315365) var(--rw-mate-ack,0%));text-shadow:0 0 3px var(--rw-mate-glow,transparent);box-shadow:0 0 5px var(--rw-mate-glow,transparent)}
     #healthMatrixSummary .rw-cluster-targets{position:absolute;inset:0;display:grid;grid-template-columns:32% 36% 32%}
     #healthMatrixSummary .rw-cluster-targets button{appearance:none;width:100%;height:100%;background:transparent;border:0;cursor:pointer;touch-action:pan-y;min-width:0;padding:0}
     #healthMatrixSummary .rw-cluster-targets button:focus-visible{outline:2px solid #6ae9ff;outline-offset:-4px;border-radius:12px}
@@ -5749,7 +5751,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const canvas = shell.querySelector("canvas");
         if (!canvas.getContext("2d")) { shell.remove(); return; }
         const mateLabel=shell.querySelector(".rw-first-mate-label");
-        let previousClusterWidth=0,previousClusterDpr=0;
+        let previousClusterWidth=0,previousClusterDpr=0,lastMateAck="";
         function syncClusterResolution(){
             const width=canvas.clientWidth;
             if(width<=0)return;
@@ -5770,7 +5772,17 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             progress = p; phase=time;
             const current = selected();
             syncClusterResolution();
-            drawDigitalCluster(canvas, values, states, tones, p, current, phase);
+            const mateAck=drawDigitalCluster(canvas, values, states, tones, p, current, phase);
+            if(mateLabel&&mateAck){
+                const strength=Math.round(mateAck.ack*20)/20;
+                const key=strength>0?mateAck.color+":"+strength:"idle";
+                if(key!==lastMateAck){
+                    lastMateAck=key;
+                    mateLabel.style.setProperty("--rw-mate-tint",mateAck.color);
+                    mateLabel.style.setProperty("--rw-mate-ack",Math.round(strength*100)+"%");
+                    mateLabel.style.setProperty("--rw-mate-glow",strength>0?mateAck.color+Math.round(strength*125).toString(16).padStart(2,"0"):"transparent");
+                }
+            }
             buttons.forEach((button, i) => {
                 const open = !detail.hidden && (!detail.dataset.activeHealth || detail.dataset.activeHealth === keys[i]);
                 if(button.getAttribute("aria-expanded")!==String(open))button.setAttribute("aria-expanded", String(open));
