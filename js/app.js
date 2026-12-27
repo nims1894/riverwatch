@@ -5520,14 +5520,18 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         // The shared instrument clock already slows under reduced-motion and pauses offscreen.
         // Keep the requested live HUD active rather than independently freezing it.
         const t=Math.max(0,phase);
+        // The equatorial plane and satellite share exactly the same orthonormal
+        // basis. Positive body rotation moves +U toward -V, like the satellite.
+        const orbitR=30.5,orbitTilt=.99,orbitRoll=-.47;
+        const cr=Math.cos(orbitRoll),sr=Math.sin(orbitRoll),ct=Math.cos(orbitTilt),st=Math.sin(orbitTilt);
+        const U=[cr,sr,0],V=[-sr*ct,cr*ct,st],axis=[-sr*st,cr*st,-ct];
         const cy=Math.cos(t*2*pi/9),sy=Math.sin(t*2*pi/9);
-        const cx=Math.cos(.28+Math.sin(t*.06)*.17),sx=Math.sin(.28+Math.sin(t*.06)*.17);
         const pos=nodes.map(n=>{
-            const xx=n.x*cy+n.z*sy,zz=-n.x*sy+n.z*cy;
-            const yy=n.y*cx-zz*sx,z=n.y*sx+zz*cx;
-            // Gentle perspective: near nodes project slightly larger, far nodes
-            // slightly smaller, with the sphere's 1:1 silhouette unchanged.
-            // Normalize perspective to retain the circular projected silhouette.
+            const u=n.x*cy+n.z*sy,v=-n.x*sy+n.z*cy;
+            const xx=U[0]*u+axis[0]*n.y+V[0]*v;
+            const yy=U[1]*u+axis[1]*n.y+V[1]*v;
+            const z=U[2]*u+axis[2]*n.y+V[2]*v;
+            // Gentle perspective preserves a circular projected silhouette.
             const perspective=Math.sqrt(1-.20*.20)/(1-z*.20);
             return {x:x+xx*r*perspective,y:y+yy*r*perspective,z};
         });
@@ -5550,14 +5554,12 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const computeChain=events[(computeTick*11+5)%events.length].chain;
         const computeGain=phase<=0?0:!signal?1:networkAge<0?Math.min(1,-networkAge/.18):Math.max(0,Math.min(1,(networkAge-1.4)/.18));
         const computeColor='#daf4ff';
-        // Symbolic trial-development satellite: one orbiting node in a pitched plane.
-        // Reverse the orbital parameter: its angular-momentum vector now points
-        // toward the sphere's spin-axis hemisphere (prograde, not retrograde).
-        const orbitR=30.5,orbitTilt=.99,orbitRoll=-.47,orbitAngle=.12-t*2*pi/7.5;
-        const satU=orbitR*Math.cos(orbitAngle),satV=orbitR*Math.sin(orbitAngle)*Math.cos(orbitTilt);
-        const satZ=Math.sin(orbitAngle)*Math.sin(orbitTilt);
-        const satX=x+satU*Math.cos(orbitRoll)-satV*Math.sin(orbitRoll);
-        const satY=y+satU*Math.sin(orbitRoll)+satV*Math.cos(orbitRoll);
+        // Symbolic satellite follows the sphere's shared equatorial plane.
+        const orbitAngle=.12-t*2*pi/7.5;
+        const satU=orbitR*Math.cos(orbitAngle),satV=orbitR*Math.sin(orbitAngle);
+        const satZ=(U[2]*satU+V[2]*satV)/orbitR;
+        const satX=x+U[0]*satU+V[0]*satV;
+        const satY=y+U[1]*satU+V[1]*satV;
         const satColor='#8de7f5'; // same cyan family as the main hologram
         function line(points,color,width,alpha){
             c.globalAlpha=alpha;c.beginPath();points.forEach((p,i)=>i?c.lineTo(...p):c.moveTo(...p));
@@ -5723,7 +5725,21 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         // always overpaint the near mesh. All 128 nodes remain in the model.
         const meshPrimitives=edges.map(([i,j])=>({z:(pos[i].z+pos[j].z)/2,i,j}))
             .concat(pos.map((p,i)=>({z:p.z,i,j:-1}))).sort((a,b)=>a.z-b.z);
+        // Two very thin tinted volume slices sit between back and front mesh
+        // primitives. They gently absorb the rear light, not blur the front.
+        // The brighter full-volume halo remains behind every primitive.
+        function depthVeil(strength){
+            const membrane=c.createRadialGradient(x-r*.15,y-r*.19,1,x,y,r);
+            membrane.addColorStop(0,'rgba(21,55,73,'+(strength*.98)+')');
+            membrane.addColorStop(.55,'rgba(18,45,65,'+(strength*.86)+')');
+            membrane.addColorStop(.86,'rgba(14,38,58,'+(strength*.51)+')');
+            membrane.addColorStop(1,'rgba(14,38,58,0)');
+            dot(x,y,r,membrane,1);
+        }
+        let layer=0;
         for(const part of meshPrimitives){
+            if(layer===0&&part.z>=-.22){depthVeil(.13);layer++;}
+            if(layer===1&&part.z>=.22){depthVeil(.12);layer++;}
             if(part.j<0)paintMeshNode(pos[part.i],part.i);
             else paintMeshEdge(part.i,part.j);
         }
