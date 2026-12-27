@@ -5446,6 +5446,16 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
 
     // FIRST MATE · cosmetic telemetry, using the existing visible-only cluster clock.
     // Stable, irregular 3D graph: no financial or health inputs are modified.
+    // Shared route geometry and timing: equal velocity, not equal transit duration.
+    const rwFirstMateRoutes=[
+        [[49,96],[88,96],[127,67],[149,58],[253,58],[267,67],[283,77]],
+        [[246,65],[249,69],[265,69],[283,77]],
+        [[351,96],[328,96],[312,88],[298,73],[283,77]]
+    ].map(points=>{
+        const lengths=points.slice(1).map((p,i)=>Math.hypot(p[0]-points[i][0],p[1]-points[i][1]));
+        return {points,lengths,length:lengths.reduce((s,v)=>s+v,0)};
+    });
+    const rwFirstMateLaunch=.35, rwFirstMateSpeed=80;
     const rwFirstMateModel = (() => {
         let seed = 0x4d415445;
         const random = () => {
@@ -5475,16 +5485,31 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
                 edges.push([i,j]);links[i].push(j);links[j].push(i);
             }
         }
+        // Shuffle a complete set of all three sources each round. No source is
+        // skipped or repeated within one round, but the order and idle time vary.
+        const ordering=[];
+        for(let round=0;round<12;round++){
+            const group=[0,1,2];
+            for(let j=group.length-1;j>0;j--){
+                const k=Math.floor(random()*(j+1));[group[j],group[k]]=[group[k],group[j]];
+            }
+            if(ordering.length&&group[0]===ordering.at(-1)){[group[0],group[1]]=[group[1],group[0]];}
+            if(round===11&&group.at(-1)===ordering[0]){[group[1],group[2]]=[group[2],group[1]];}
+            ordering.push(...group);
+        }
         let total=0;
-        const events=Array.from({length:36},(_,i)=>{
-            const start=total; total+=3.1+random()*1.8;
+        const events=ordering.map(target=>{
+            const start=total;
+            const travel=rwFirstMateRoutes[target].length/rwFirstMateSpeed;
+            // Allow the reception + neural propagation to finish before collecting again.
+            total+=rwFirstMateLaunch+travel+1.42+.25+random()*.62;
             let n=Math.floor(random()*nodes.length),chain=[n];
             for(let k=0;k<4;k++){
                 const next=links[n].filter(j=>!chain.includes(j));
                 if(!next.length)break;
                 n=next[Math.floor(random()*next.length)];chain.push(n);
             }
-            return {start,chain,target:(i+Math.floor(random()*2))%3};
+            return {start,chain,target,travel};
         });
         return {nodes,edges,events,total};
     })();
@@ -5511,12 +5536,8 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const sourceColors=['#45d9ff','#ffd27e','#62efb8']; // River / Voyage / Boat
         const sourceColor=signal?sourceColors[active]:'#9bd8e5';
         // Telemetry is collected FROM each health gauge TO the First Mate.
-        const routes=[
-            [[49,96],[88,96],[127,67],[149,58],[253,58],[267,67],[283,77]],
-            [[246,65],[249,69],[265,69],[283,77]],
-            [[351,96],[328,96],[312,88],[298,73],[283,77]]
-        ];
-        const launch=.35, arrival=1.70, networkAge=age-arrival;
+        const routes=rwFirstMateRoutes;
+        const launch=rwFirstMateLaunch, arrival=launch+ev.travel, networkAge=age-arrival;
         const ack=signal&&networkAge>=0&&networkAge<.92?Math.pow(1-networkAge/.92,.72):0;
         function line(points,color,width,alpha){
             c.globalAlpha=alpha;c.beginPath();points.forEach((p,i)=>i?c.lineTo(...p):c.moveTo(...p));
@@ -5525,9 +5546,9 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         function dot(x,y,r,color,alpha){
             c.globalAlpha=alpha;c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,pi*2);c.fill();
         }
-        function along(points,q){
-            const lengths=points.slice(1).map((p,i)=>Math.hypot(p[0]-points[i][0],p[1]-points[i][1]));
-            let d=q*lengths.reduce((s,v)=>s+v,0);
+        function along(route,q){
+            const {points,lengths,length}=route;
+            let d=q*length;
             for(let i=0;i<lengths.length;i++){
                 if(d<=lengths[i]||i===lengths.length-1){
                     const f=Math.max(0,Math.min(1,d/lengths[i]));
@@ -5538,7 +5559,8 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         }
         c.save();c.lineCap='round';c.lineJoin='round';
         // Collect one decorative telemetry packet at a time; incoming pulse then neural activity.
-        routes.forEach((route,i)=>{
+        routes.forEach((geometry,i)=>{
+            const route=geometry.points;
             const color=sourceColors[i];
             const rail=tones[i]||'#67d9f5';
             line(route,rail,1.6,.06);
@@ -5553,9 +5575,9 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             if(signal&&active===i&&age>=launch&&age<arrival+.65){
                 const q=Math.min(1,(age-launch)/(arrival-launch));
                 if(q<1){
-                    const tail=Array.from({length:16},(_,j)=>along(route,Math.max(0,q-j*.018)));
+                    const tail=Array.from({length:16},(_,j)=>along(geometry,Math.max(0,q-j*20/(15*geometry.length))));
                     for(let j=0;j<tail.length-1;j++)line([tail[j],tail[j+1]],color,1.4-j*.045,.88*(1-j/16));
-                    const head=along(route,q);c.shadowColor=color;c.shadowBlur=4;
+                    const head=along(geometry,q);c.shadowColor=color;c.shadowBlur=4;
                     dot(...head,2.0,color,.99);c.shadowBlur=0;
                     dot(...head,.65,'#eefeff',.76);
                 }else{
@@ -5571,8 +5593,8 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         halo.addColorStop(0,'rgba(30,154,205,.048)');halo.addColorStop(.65,'rgba(28,144,200,.022)');halo.addColorStop(1,'rgba(28,144,200,0)');
         c.fillStyle=halo;c.fillRect(x-32,y-32,64,64);
         // No translucent volume fill: only the clear network and faint rim remain.
-        c.globalAlpha=.17;c.strokeStyle='#6cddf3';c.lineWidth=.50;
-        c.beginPath();c.arc(x,y,r,.18*pi,1.92*pi);c.stroke();
+        c.globalAlpha=.35;c.strokeStyle='#85e6fb';c.lineWidth=.67;
+        c.beginPath();c.arc(x,y,r,0,2*pi);c.stroke();
         // The projection base and separate, tilted orbital arcs never distort the sphere.
         function ellipse(ex,ey,rx,ry,angle,color,alpha,width){
             c.globalAlpha=alpha;c.strokeStyle=color;c.lineWidth=width;
@@ -5585,8 +5607,9 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         edges.slice().sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z)).forEach(([i,j])=>{
             const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
             const pulse=signal&&networkAge>=0&&networkAge<1.4&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(networkAge-(k*.23+.18))<.24);
-            const alpha=depth>.52?.28+.5*(depth-.52)/.48:.045+.15*depth/.52;
-            line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:depth>.52?'#9be9f9':'#3989a7',pulse?1.05:.49,pulse?.96:alpha);
+            const alpha=.09+.72*Math.pow(depth,1.12);
+            const weight=.49+.37*Math.pow(depth,1.25);
+            line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:depth>.52?'#b0f1ff':'#4da6c6',pulse?1.12:weight,pulse?.98:alpha);
         });
         pos.map((p,i)=>({p,i})).sort((a,b)=>a.p.z-b.p.z).forEach(({p,i})=>{
             const node=nodes[i],depth=(p.z+1)/2;
@@ -5594,9 +5617,9 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const wave=signal&&networkAge>=0&&k>=0?Math.max(0,1-Math.abs(networkAge-(k*.23+.08))/.28):0;
             const twinkle=phase>0?Math.pow(Math.max(0,Math.sin(t*(.96+(i%7)*.12)+node.flicker)),18)*.22:0;
             const pulse=Math.max(wave,twinkle);
-            const size=node.size*(.70+.36*depth)+pulse*.60;
+            const size=node.size*(.86+.38*depth)+pulse*.62;
             if(wave>.30){c.shadowColor=sourceColor;c.shadowBlur=2.0+wave*2;}
-            dot(p.x,p.y,size,wave>.25?sourceColor:depth>.52?'#abedfc':'#398aa4',Math.min(1,node.bright*(.18+.74*Math.pow(depth,1.45))+pulse*.72));
+            dot(p.x,p.y,size,wave>.25?sourceColor:depth>.52?'#c0f5ff':'#52abc6',Math.min(1,node.bright*(.33+.75*Math.pow(depth,1.1))+pulse*.78));
             c.shadowBlur=0;
         });
         // The HTML label acknowledges arrival, not a real data refresh or command.
