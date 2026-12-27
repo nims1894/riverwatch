@@ -5495,7 +5495,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         // The shared instrument clock already slows under reduced-motion and pauses offscreen.
         // Keep the requested live HUD active rather than independently freezing it.
         const t=Math.max(0,phase);
-        const cy=Math.cos(t*2*pi/30),sy=Math.sin(t*2*pi/30);
+        const cy=Math.cos(t*2*pi/9),sy=Math.sin(t*2*pi/9);
         const cx=Math.cos(.28+Math.sin(t*.06)*.17),sx=Math.sin(.28+Math.sin(t*.06)*.17);
         const pos=nodes.map(n=>{
             const xx=n.x*cy+n.z*sy,zz=-n.x*sy+n.z*cy;
