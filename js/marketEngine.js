@@ -262,6 +262,14 @@ const RiverWatchMarketEngine = (() => {
         const titleIdx = idx("Title");
         const messageIdx = idx("Message");
         const logbookIdx = idx("Logbook");
+        const expectedCAGRIdx = idx("ExpectedCAGR");
+        const requiredCAGRIdx = idx("RequiredCAGR");
+        const enginePowerIdx = idx("EnginePowerRatio");
+        const snapshotPercent = (v) => {
+            if (v == null || String(v).trim() === "") return null;
+            const n = Number(String(v).trim().replace(/,/g, "").replace(/%/g, ""));
+            return Number.isFinite(n) && n >= 0 ? n : null;
+        };
 
         // Backward compatibility with the previous OpenSeaLogbook schema.
         const returnIdx = idx("ReturnPct");
@@ -329,6 +337,9 @@ const RiverWatchMarketEngine = (() => {
                 title,
                 message,
                 logbook,
+                expectedCAGR: snapshotPercent(cols[expectedCAGRIdx]),
+                requiredCAGR: snapshotPercent(cols[requiredCAGRIdx]),
+                enginePowerRatio: snapshotPercent(cols[enginePowerIdx]),
                 returnPct,
                 // Backward-compatible aliases for existing render helpers.
                 memo: message,
