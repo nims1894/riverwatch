@@ -4432,16 +4432,19 @@
             box(0, 0, 380, totalHeight, substrate);
             txt("VOYAGE TRACK", 16, 26, 13, mint, "left", 700);
             let gap = (r[1] / r[2] - 1) * 100;
-            if (r[2])
-                txt(
-                    "vs Plan   " + (gap > 0 ? "+" : "") + gap.toFixed(2) + "%",
-                    364,
-                    26,
-                    12,
-                    gap < 0 ? "#ffc57d" : mint,
-                    "right",
-                    700,
-                );
+            if (r[2]) {
+                const tone=gap<0?"#ffc57d":mint;
+                const plan=typeof rwTranslate==="function"?rwTranslate("Plan"):"Plan";
+                const label=plan+"  "+(gap>0?"+":"")+gap.toFixed(2)+"%";
+                c.save();
+                c.font='700 12px "DejaVu Sans",Arial,sans-serif';
+                const badgeWidth=Math.ceil(c.measureText(label).width)+16;
+                c.beginPath();c.roundRect(364-badgeWidth,8,badgeWidth,24,6);
+                c.fillStyle=tone+"10";c.fill();
+                c.strokeStyle=tone+"b0";c.lineWidth=.85;c.stroke();
+                c.restore();
+                txt(label,356,24,12,tone,"right",700);
+            }
             // Remove only the unused header height; preserve the exact plot dimensions and axis geometry.
             c.save();
             c.translate(0,-headerTrim);
