@@ -2675,7 +2675,7 @@
 
     // Fuel visual scale is independent of Engine Power or any financial assessment.
     function drawEngineFuel(c, fuel, phase = 0) {
-        const left = 310, right = 342, top = 65, bottom = 227;
+        const left = 310, right = 342, top = 65, bottom = 216;
         const value = fuel.remaining;
         const count = Math.max(0, Math.floor(fuel.extras || 0));
         const units = Math.max(130, 100 + 5 * count);
@@ -2739,19 +2739,18 @@
             text(String(tick), right + 8, y + 3.2, 9.5, "#8ca8bf", "left", 500);
         }
         // Center the complete visible number + percent glyphs on the actual tank center.
-        const fuelText = value === null ? "--" : value.toFixed(2) + "%";
+        const fuelText = value === null ? "--" : value.toFixed(1) + "%";
         const fuelCenter = (left + right) / 2;
+        // Fixed compact width: normal values keep their native size; wide values fit within the inner margins.
+        const readoutWidth = 68;
+        drawEngineDisplayWindow(c, fuelCenter - readoutWidth/2, 228, readoutWidth, 22, value === null ? "#8ca8bf" : tone, warning ? pulse : .35);
         c.font = '700 17px "DejaVu Sans",sans-serif';
-        c.textAlign = "left";
-        const fuelMetrics = c.measureText(fuelText);
-        const inkOffset = Number.isFinite(fuelMetrics.actualBoundingBoxLeft) && Number.isFinite(fuelMetrics.actualBoundingBoxRight)
-            ? (fuelMetrics.actualBoundingBoxRight - fuelMetrics.actualBoundingBoxLeft) / 2
-            : fuelMetrics.width / 2;
-        drawEngineDisplayWindow(c, fuelCenter - 39, 232, 78, 22, value === null ? "#8ca8bf" : tone, warning ? pulse : .35);
-        text(fuelText, fuelCenter - inkOffset, 249, 17, value === null ? "#8ca8bf" : tone, "left", 700);
+        c.textAlign = "center";
+        c.fillStyle = value === null ? "#8ca8bf" : tone;
+        c.fillText(fuelText, fuelCenter, 245, readoutWidth-10);
         // Automotive fuel-pump indicator below the percentage; dark when normal.
         const active = fuel.status === "warning" || fuel.status === "caution";
-        c.translate(318, 257);
+        c.translate(fuelCenter - 12.5, 259);
         c.globalAlpha = active ? pulse : 0.65;
         c.strokeStyle = active ? tone : "#34505e";
         c.lineWidth = 1.8; c.lineCap = "round"; c.lineJoin = "round";
@@ -2784,6 +2783,24 @@
         const reflect=c.createLinearGradient(x,y,x+w,y+h);
         reflect.addColorStop(0,"#a3d9ed45");reflect.addColorStop(.58,"#a3d9ed00");reflect.addColorStop(1,"#a3d9ed00");
         c.fillStyle=reflect;c.fill();c.restore();
+    }
+
+    // Optical scan, not a data signal: a soft 2–5% light band behind instruments.
+    // 2.5 seconds bottom-to-top, once per 15 seconds of visible animation time.
+    function rwDrawActiveScan(c,x,y,w,h,seconds,tone="#51e0ff"){
+        const duration=2.5,period=15;
+        const t=((seconds-2.5)%period+period)%period;
+        if(t>=duration)return;
+        const spread=Math.max(6,h*.10);
+        const center=y+h+spread-(h+2*spread)*(t/duration);
+        const g=c.createLinearGradient(0,center-spread,0,center+spread);
+        g.addColorStop(0,tone+"00");
+        g.addColorStop(.28,tone+"05");
+        g.addColorStop(.5,tone+"0d");
+        g.addColorStop(.72,tone+"05");
+        g.addColorStop(1,tone+"00");
+        c.save();c.beginPath();c.rect(x,y,w,h);c.clip();
+        c.fillStyle=g;c.fillRect(x,center-spread,w,2*spread);c.restore();
     }
 
     function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio, fuel = { remaining: null, extras: 0, status: 'unknown' }, trace = []) {
@@ -2918,15 +2935,17 @@
         path([pt(needle - 1.5, 108), pt(needle + 1.5, 108), pt(needle, 138)], engineTone, 1, true);
         c.restore();
         txt("POWER RATIO", X, 165, 11, muted, "center", 600);
-        drawEngineDisplayWindow(c, X - 82, 174, 164, 44, engineTone, .35);
-        // Center the number and its smaller unit as a single visual group.
+        const ratioWindowWidth = 146;
+        drawEngineDisplayWindow(c, X - ratioWindowWidth/2, 174, ratioWindowWidth, 44, engineTone, .35);
+        // Center number and unit as a single group; reserve margins even for 100.00% through 150.00%.
         const ratioText = displayRatio.toFixed(2), unitGap = 5;
-        c.font = '700 33px "DejaVu Sans",sans-serif';
-        const numberWidth = Math.min(127, c.measureText(ratioText).width);
         c.font = '600 16px "DejaVu Sans",sans-serif';
         const unitWidth = c.measureText("%").width;
+        c.font = '700 33px "DejaVu Sans",sans-serif';
+        const numberWidth = Math.min(ratioWindowWidth - 12 - unitGap - unitWidth, c.measureText(ratioText).width);
         const ratioLeft = X - (numberWidth + unitGap + unitWidth) / 2;
-        txt(ratioText, ratioLeft, 208, 33, white, "left", 700);
+        c.fillStyle = white; c.textAlign = "left";
+        c.fillText(ratioText, ratioLeft, 208, numberWidth);
         txt("%", ratioLeft + numberWidth + unitGap, 208, 16, engineTone, "left", 600);
         txt(
             ratio >= 100 ? (ratio === 100 ? "ON TARGET" : "ABOVE TARGET") : "BELOW TARGET",
@@ -2941,18 +2960,18 @@
         // Recessed fuel mount and narrow, clear glass side reflections.
         c.save();
         c.shadowColor="#0009";c.shadowBlur=5;c.shadowOffsetY=2;
-        c.fillStyle="#020c16";c.fillRect(306,61,40,170);
+        c.fillStyle="#020c16";c.fillRect(306,61,40,159);
         c.shadowBlur=0;c.shadowOffsetY=0;
-        const frame=c.createLinearGradient(305,60,347,230);
+        const frame=c.createLinearGradient(305,60,347,219);
         frame.addColorStop(0,"#4a6470");frame.addColorStop(.4,"#1b3544");frame.addColorStop(1,"#07121d");
-        c.strokeStyle=frame;c.lineWidth=1.4;c.strokeRect(307,62,38,168);
+        c.strokeStyle=frame;c.lineWidth=1.4;c.strokeRect(307,62,38,157);
         c.restore();
         drawEngineFuel(c, fuel, phase);
         c.save();
         const glass=c.createLinearGradient(310,0,342,0);
         glass.addColorStop(0,"#a5d9e826");glass.addColorStop(.08,"#a5d9e815");glass.addColorStop(.25,"#a5d9e804");glass.addColorStop(.8,"#a5d9e800");glass.addColorStop(.94,"#82b8c721");glass.addColorStop(1,"#00131f44");
-        c.fillStyle=glass;c.fillRect(311,66,30,160);c.restore();
-        // Thirty daily logbook snapshots. Missing dates remain null without interpolation.
+        c.fillStyle=glass;c.fillRect(311,66,30,149);c.restore();
+        // Twenty-nine prior calendar days plus the current calculated power ratio. Historical gaps remain null.
         const bx=31, bw=238, by=241, bh=36;
         txt("POWER TREND", bx, 236, 9, muted, "left", 700);
         txt("30D", bx+bw, 236, 9, muted, "right", 500);
@@ -3038,12 +3057,12 @@
         };
     }
 
-    // VOYAGE_LOG uses previous-day US-market dates, while the scheduled run is in KST.
-    // Preserve calendar gaps and use only confirmed, frozen historical snapshots.
-    function getEngineDailyTrace(rows = riverwatch.logbook || riverwatch.openSeaLogbook || [], now = new Date()) {
+    // Historical entries are frozen VOYAGE_LOG snapshots; today's slot is a live calculation only.
+    // Use KST calendar dates and never write the provisional today value back to the log.
+    function getEngineDailyTrace(rows = riverwatch.logbook || riverwatch.openSeaLogbook || [], now = new Date(), liveRatio = null) {
         const parts = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul", year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(now);
         const val = k => Number(parts.find(p=>p.type===k)?.value);
-        const end = Date.UTC(val("year"),val("month")-1,val("day")-1);
+        const end = Date.UTC(val("year"),val("month")-1,val("day"));
         const map=new Map();
         for (const row of rows) {
             const key=getLogbookDateKey(row.date);
@@ -3052,6 +3071,7 @@
         }
         return Array.from({length:30},(_,i)=>{
             const key=new Date(end-(29-i)*86400000).toISOString().slice(0,10);
+            if (i===29 && Number.isFinite(liveRatio) && liveRatio>=0) return liveRatio;
             return map.has(key)?map.get(key):null;
         });
     }
@@ -3081,8 +3101,8 @@
             card.style.removeProperty("padding");
             card.append(gauge);
         }
-        // Read only the daily Google Sheets history; no synthetic samples or browser persistence.
-        let trace = getEngineDailyTrace();
+        // Use the unmodified calculated ratio for today; never sample the animated display.
+        let trace = getEngineDailyTrace(undefined, new Date(), ratio);
         let fuel, fuelBucket = null;
         function refreshFuelClock() {
             const now = Date.now();
@@ -3090,12 +3110,12 @@
             if (bucket === fuelBucket) return;
             fuelBucket = bucket;
             fuel = calculateEngineFuelState(new Date(now));
-            trace = getEngineDailyTrace(undefined, new Date(now));
+            trace = getEngineDailyTrace(undefined, new Date(now), ratio);
             const fuelLabel = fuel.remaining === null ? "Fuel data unavailable" :
-                `Regular fuel ${fuel.remaining.toFixed(2)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
+                `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
                 "aria-label",
-                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.filter(Number.isFinite).length} of 30 daily logged snapshots; gray bars indicate missing data.`,
+                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(Number.isFinite).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; gray bars indicate missing history.`,
             );
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
@@ -4111,7 +4131,6 @@
         const rows = (riverwatch.logbook || riverwatch.openSeaLogbook || []).slice();
 
         renderLogbookKpis(rows);
-        renderVoyageTrackLatest(rows);
         renderLogbookChart(rows);
         renderVoyageTrackPeak();
         renderLogbookTimeline(rows);
@@ -4200,33 +4219,6 @@
             <span class="snapshot-metric snapshot-plan"><i>Plan</i><b>${formatKRWM(plan)}</b></span>
             <span class="snapshot-metric snapshot-gap"><i>Gap</i><b class="${gapToneClass(gap)}">${formatSignedPercent2(gap)}</b></span>
             <span class="snapshot-metric snapshot-fx"><i>FX</i><b>${formatFX(fx)}</b></span>
-        `;
-    }
-
-    function renderVoyageTrackLatest(rows) {
-        const el = document.getElementById("voyageTrackLatest");
-        if (!el) return;
-        const datedRows = normalizeLogbookRows(rows)
-            .filter(row => row && row.date)
-            .sort((a, b) => (parseDateSafe(a.date) || 0) - (parseDateSafe(b.date) || 0));
-        const latest = datedRows[datedRows.length - 1];
-        if (!latest) {
-            el.innerHTML = `<div class="empty-state">Latest snapshot unavailable.</div>`;
-            return;
-        }
-        const stateClass = latest.voyageState ? ` state-${latest.voyageState.toLowerCase()}` : "";
-        const trendClass = latest.trend ? ` trend-${latest.trend.toLowerCase().replace(/_/g, "-")}` : "";
-        el.innerHTML = `
-            <div class="voyage-track-latest-head">
-                <span class="voyage-track-latest-label label-with-meta">LATEST <small class="label-meta">(${formatDisplayDate(latest.date) || latest.date})</small></span>
-                <span class="voyage-track-status-group">
-                    ${latest.voyageState ? `<span class="timeline-voyage-state${stateClass}">${latest.voyageState}</span>` : ""}
-                    ${latest.trend ? `<span class="timeline-trend${trendClass}">${latest.trend.replace(/_/g, " ")}</span>` : ""}
-                </span>
-            </div>
-            <div class="snapshot-metrics voyage-track-latest-metrics">
-                ${snapshotMetricsHTML(latest.marketValueKRW, latest.targetValueKRW, latest.planGap, latest.fx)}
-            </div>
         `;
     }
 
@@ -4327,6 +4319,7 @@
             b.classList.toggle("on",j===selectedRange);
             b.setAttribute("aria-pressed",String(j===selectedRange));
         });
+        const fxShown=()=>visible[3]&&rows.some(r=>Number.isFinite(r[4])&&r[4]>0);
         function paint(canvas) {
             let c = canvas.getContext("2d"),
                 mint = "#51e0ff",
@@ -4383,21 +4376,25 @@
                     "right",
                     700,
                 );
+            // A hidden FX panel returns its height to the market display; the legend remains available.
+            const showFx=fxShown(), extra=showFx?0:50,cy=175+extra/2;
+            drawEngineDisplayWindow(c,35,80,314,186+extra,mint,.25);
+            rwDrawActiveScan(c,39,83,306,180+extra,time,mint);
             let dates = rows.map((a) => Date.parse(a[0])),
                 X = (j) => (N === 0 ? 192 : 41 + ((dates[j] - dates[0]) / (dates[N] - dates[0])) * 302);
             let vals = rows.flatMap((a) => a.slice(1, 4)),
                 step = Math.max(1, Math.ceil((Math.max(...vals) - Math.min(...vals)) / 4e6)) * 1e6,
                 lo = Math.floor(Math.min(...vals) / step) * step,
                 hi = lo + 5 * step,
-                Y = (v) => 253 - (148 * (v - lo)) / (hi - lo);
+                Y = (v) => 253+extra - ((148+extra) * (v - lo)) / (hi - lo);
             {
                 c.save();
                 c.beginPath();
-                c.rect(41, 83, 302, 180);
+                c.rect(41, 83, 302, 180+extra);
                 c.clip();
                 for (let rad = 25; rad < 210; rad += 25) {
                     c.beginPath();
-                    c.arc(192, 175, rad, 0, 7);
+                    c.arc(192, cy, rad, 0, 7);
                     c.strokeStyle = "#24465a";
                     c.lineWidth = 0.6;
                     c.stroke();
@@ -4405,28 +4402,28 @@
                 for (let j = 0; j < 12; j++)
                     line(
                         [
-                            [192, 175],
-                            [192 + 205 * Math.cos(j * 0.524), 175 + 205 * Math.sin(j * 0.524)],
+                            [192, cy],
+                            [192 + 205 * Math.cos(j * 0.524), cy + 205 * Math.sin(j * 0.524)],
                         ],
                         "#234659",
                         0.6,
                     );
                 angle = (time * Math.PI) / 4 - 1.1;
                 function ray(a) {
-                    return [192 + 192 * Math.cos(a), 175 + 192 * Math.sin(a)];
+                    return [192 + 192 * Math.cos(a), cy + 192 * Math.sin(a)];
                 }
                 for (let n = 0; n < 44; n++) {
                     let a = angle - n * 0.017;
                     line(
-                        [[192, 175], ray(a), ray(a - 0.019)],
+                        [[192, cy], ray(a), ray(a - 0.019)],
                         "transparent",
                         1,
                         [],
                         "rgba(81,224,255," + 0.155 * (1 - n / 44) ** 2 + ")",
                     );
                 }
-                line([[192, 175], ray(angle)], "#91f1ff9c", 1);
-                dot(192, 175, 2.5, mint);
+                line([[192, cy], ray(angle)], "#91f1ff9c", 1);
+                dot(192, cy, 2.5, mint);
                 c.restore();
             }
             txt("KRW M", 8, 87, 9);
@@ -4450,7 +4447,7 @@
                     line(
                         [
                             [x, 101],
-                            [x, 254],
+                            [x, 254+extra],
                         ],
                         "#213847",
                         0.6,
@@ -4461,7 +4458,7 @@
                             .slice(5, 10)
                             .replace("-", "."),
                         x,
-                        277,
+                        277+extra,
                         10,
                     );
                 }
@@ -4476,8 +4473,8 @@
                 c.shadowBlur = 0;
                 c.save();
                 c.beginPath();
-                c.moveTo(192, 175);
-                c.arc(192, 175, 200, angle - 0.21, angle + 0.018);
+                c.moveTo(192, cy);
+                c.arc(192, cy, 200+extra/2, angle - 0.21, angle + 0.018);
                 c.closePath();
                 c.clip();
                 c.shadowBlur = 16;
@@ -4525,16 +4522,18 @@
                 let [x, y] = market[pick];
                 let [tx, ty] = market[N],
                     q = (time / 2) % 1;
+                c.save();c.beginPath();c.rect(38,83,308,180+extra);c.clip();
                 c.beginPath();
                 c.arc(tx, ty, 5 + q * 15, 0, 7);
                 c.lineWidth = 1.5;
                 c.strokeStyle = "rgba(81,224,255," + 0.86 * (1 - q) + ")";
                 c.stroke();
                 dot(tx, ty, 4, mint);
+                c.restore();
                 line(
                     [
                         [x, 100],
-                        [x, visible[3] ? 324 : 253],
+                        [x, 253+extra],
                     ],
                     mint + "70",
                     1,
@@ -4544,12 +4543,14 @@
                 dot(x, y, 4, mint);
                 dot(x, y, 1.9, "white");
             }
-            let fx = rows.map((a) => a[4]).filter(Boolean),
+            let fx = rows.map((a) => a[4]).filter(v=>Number.isFinite(v)&&v>0),
                 min = Math.floor(Math.min(...fx) / 10) * 10,
                 max = Math.ceil(Math.max(...fx) / 10) * 10;
             if (max === min) max += 10;
-            if (visible[3] && fx.length) {
-                box(41, 287, 302, 42, "#a891ff09");
+            if (showFx) {
+                drawEngineDisplayWindow(c,35,285,314,47,col[3],.25);
+                rwDrawActiveScan(c,39,288,306,41,time+.6,col[3]);
+                if(visible[0])line([[X(pick),288],[X(pick),329]],mint+"50",.8,[2,3]);
                 txt("FX", 9, 312, 10, col[3]);
                 line(
                     rows.map((a, j) => [X(j), 325 - (34 * (a[4] - min)) / (max - min)]).filter((p, j) => rows[j][4]),
@@ -4588,7 +4589,7 @@
         const legendAt = (x, y) => y > 336 && y < 383
             ? Math.max(0, Math.min(3, Math.floor((x - 9) / 92))) : -1;
         const inPlot = (x, y) => x >= 35 && x <= 349 &&
-            ((y >= 83 && y <= 263) || (visible[3] && y >= 287 && y <= 329));
+            ((y >= 83 && y <= 263+(fxShown()?0:50)) || (fxShown() && y >= 287 && y <= 329));
 
         function selectDate(x) {
             const first = Date.parse(rows[0][0]);
@@ -5874,6 +5875,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
     function dot(x,y,r,col){c.beginPath();c.arc(x,y,r,0,2*pi);c.fillStyle=col;c.fill()}
     let bg=c.createRadialGradient(200,115,8,200,116,243);bg.addColorStop(0,'#103043');bg.addColorStop(.6,'#081b2b');bg.addColorStop(1,'#05111e')
     c.fillStyle=bg;c.fillRect(0,0,400,231)
+    rwDrawActiveScan(c,1,32,398,198,phase);
 
     let point=(x,y,r,a)=>[x+r*Math.cos(a),y+r*Math.sin(a)]
     // Synthetic voyage pulse. The left probe draws the current sample; older
@@ -5994,6 +5996,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             shell.innerHTML = `<style>
     #healthMatrixSummary .health-summary-row{display:none!important}
     #healthMatrixSummary .rw-cluster{position:relative;overflow:hidden;border-radius:14px;background:#061322;width:100%;max-width:600px;margin:0 auto}
+    #healthMatrixSummary .rw-cluster::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;box-shadow:inset 0 2px 5px #000b,inset 0 -1px 0 #688b9aaa,inset 0 0 0 1px #36505f}
     #healthMatrixSummary .rw-cluster canvas{display:block;width:100%;height:auto;aspect-ratio:2/1}
     #healthMatrixSummary .rw-first-mate-label{position:absolute;left:79.3%;top:10.5%;transform:translateY(-50%);box-sizing:border-box;padding:2px 4px;border:1px solid #315365;border-radius:5px;background:rgba(7,23,35,.36);color:#a4d4df;font:650 8px/1.1 system-ui,sans-serif;letter-spacing:.015em;white-space:nowrap;pointer-events:none;z-index:1;text-align:center;color:color-mix(in srgb,#a4d4df,var(--rw-mate-tint,#a4d4df) var(--rw-mate-ack,0%));border-color:color-mix(in srgb,#315365,var(--rw-mate-tint,#315365) var(--rw-mate-ack,0%));text-shadow:0 0 3px var(--rw-mate-glow,transparent);box-shadow:0 0 5px var(--rw-mate-glow,transparent)}
     #healthMatrixSummary .rw-cluster-targets{position:absolute;inset:0;display:grid;grid-template-columns:32% 36% 32%}
