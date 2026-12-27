@@ -91,6 +91,7 @@
         const button = document.getElementById("refreshDashboardBtn");
         if (button) { button.disabled = true; button.classList.add("refreshing"); }
         const ok = await initializeCoreData(true);
+        if (document.querySelector(".nav-tab.active")?.dataset?.page === "boatyardPage") await initializeLogbookData();
         if (ok) {
             runCalculationEngines();
             renderDashboard();
@@ -112,6 +113,7 @@
     async function navigateAppPage(pageId) {
         if (pageId === "dashboardPage" || pageId === "boatyardPage") {
             const ok = await initializeCoreData(true);
+            if (pageId === "boatyardPage") await initializeLogbookData();
             if (ok) { runCalculationEngines(); renderDashboard(); }
         } else if (pageId === "logbookPage") {
             await initializeLogbookData();
@@ -2950,23 +2952,25 @@
         const glass=c.createLinearGradient(310,0,342,0);
         glass.addColorStop(0,"#a5d9e826");glass.addColorStop(.08,"#a5d9e815");glass.addColorStop(.25,"#a5d9e804");glass.addColorStop(.8,"#a5d9e800");glass.addColorStop(.94,"#82b8c721");glass.addColorStop(1,"#00131f44");
         c.fillStyle=glass;c.fillRect(311,66,30,160);c.restore();
-        // Visible-time rolling display trace. Null slots are decorative placeholders only.
+        // Thirty daily logbook snapshots. Missing dates remain null without interpolation.
         const bx=31, bw=238, by=241, bh=36;
         txt("POWER TREND", bx, 236, 9, muted, "left", 700);
-        txt("30s", bx+bw, 236, 9, muted, "right", 500);
+        txt("30D", bx+bw, 236, 9, muted, "right", 500);
         c.save();c.shadowColor="#0009";c.shadowBlur=4;c.shadowOffsetY=2;c.fillStyle="#020b13";c.fillRect(bx-2,by-2,bw+4,bh+4);c.restore();
         const bed=c.createLinearGradient(0,by,0,by+bh);bed.addColorStop(0,"#040f1a");bed.addColorStop(.4,"#0b202e");bed.addColorStop(1,"#102939");c.fillStyle=bed;c.fillRect(bx,by,bw,bh);
         c.strokeStyle="#56758480";c.lineWidth=.6;c.strokeRect(bx-1.5,by-1.5,bw+3,bh+3);
         c.strokeStyle="#203d4d";c.strokeRect(bx,by,bw,bh);
-        const actual=trace.slice(-30).filter(Number.isFinite);
-        const vals=Array(30-actual.length).fill(null).concat(actual);
-        const half=Math.max(6.5,Math.abs(ratio)*.065);
-        const min=Math.max(0,Math.min(ratio-half,...actual)-.5),max=Math.max(min+1,ratio+half,...actual);
+        const days=trace.slice(-30);
+        const vals=Array(30-days.length).fill(null).concat(days);
+        const actual=vals.filter(Number.isFinite);
+        // The 100% target is always shown; zoom around recorded values, not cosmetic needle motion.
+        const lower=Math.min(100,...actual), upper=Math.max(100,...actual);
+        const min=Math.max(0,lower-6.5),max=Math.max(min+1,upper+6.5);
         const yy=v=>by+bh-(Math.max(min,Math.min(max,v))-min)/(max-min)*bh;
         c.save();c.beginPath();c.rect(bx+1,by+1,bw-2,bh-2);c.clip();
         for(let i=0;i<vals.length;i++){
             const dummy=vals[i]===null, gap=1.8,w=(bw-6)/30,x=bx+3+i*w;
-            const y=dummy?by+bh*(.48+.14*Math.sin(i*1.21)+.07*Math.cos(i*.6)):Math.min(by+bh-2,yy(vals[i]));
+            const y=dummy?by+bh*.54:Math.min(by+bh-2,yy(vals[i]));
             const g=c.createLinearGradient(0,y,0,by+bh);
             g.addColorStop(0,dummy?"#687986":i===29?"#e2ffff":engineTone);
             g.addColorStop(1,dummy?"#283947":engineTone+"36");
@@ -3034,6 +3038,24 @@
         };
     }
 
+    // VOYAGE_LOG uses previous-day US-market dates, while the scheduled run is in KST.
+    // Preserve calendar gaps and use only confirmed, frozen historical snapshots.
+    function getEngineDailyTrace(rows = riverwatch.logbook || riverwatch.openSeaLogbook || [], now = new Date()) {
+        const parts = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul", year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(now);
+        const val = k => Number(parts.find(p=>p.type===k)?.value);
+        const end = Date.UTC(val("year"),val("month")-1,val("day")-1);
+        const map=new Map();
+        for (const row of rows) {
+            const key=getLogbookDateKey(row.date);
+            const n=row.enginePowerRatio;
+            if (key && Number.isFinite(n) && n>=0) map.set(key,n);
+        }
+        return Array.from({length:30},(_,i)=>{
+            const key=new Date(end-(29-i)*86400000).toISOString().slice(0,10);
+            return map.has(key)?map.get(key):null;
+        });
+    }
+
     function renderEngineGauge(expected, required, ratio, review) {
         const card = document.querySelector("#boatyardPage .engine-power-hero");
         if (!card) return;
@@ -3059,11 +3081,8 @@
             card.style.removeProperty("padding");
             card.append(gauge);
         }
-        // Retain the last 30 visible-time samples across same-value repaints only.
-        const traceKey = String(ratio) + "|" + String(review);
-        if (gauge.rwPowerTrace?.key !== traceKey) gauge.rwPowerTrace = { key: traceKey, values: [] };
-        const trace = gauge.rwPowerTrace.values;
-        let sampledSecond = 0;
+        // Read only the daily Google Sheets history; no synthetic samples or browser persistence.
+        let trace = getEngineDailyTrace();
         let fuel, fuelBucket = null;
         function refreshFuelClock() {
             const now = Date.now();
@@ -3071,11 +3090,12 @@
             if (bucket === fuelBucket) return;
             fuelBucket = bucket;
             fuel = calculateEngineFuelState(new Date(now));
+            trace = getEngineDailyTrace(undefined, new Date(now));
             const fuelLabel = fuel.remaining === null ? "Fuel data unavailable" :
                 `Regular fuel ${fuel.remaining.toFixed(2)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
                 "aria-label",
-                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend is a 30-second visual instrument simulation, not historical investment data.`,
+                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.filter(Number.isFinite).length} of 30 daily logged snapshots; gray bars indicate missing data.`,
             );
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
@@ -3100,12 +3120,6 @@
             const needle = ratio * (1 + 0.05 * offset);
             const display = ratio * (1 + 0.02 * offset);
             const trail = ratio * (1 + 0.05 * trailOffset);
-            const second = Math.floor(activeSeconds);
-            if (second > sampledSecond) {
-                sampledSecond = second;
-                trace.push(display);
-                if (trace.length > 30) trace.shift();
-            }
             paint(phase, needle, display, strength, trail);
         }, 0.25);
     }
