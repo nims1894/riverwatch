@@ -2745,6 +2745,7 @@
         const inkOffset = Number.isFinite(fuelMetrics.actualBoundingBoxLeft) && Number.isFinite(fuelMetrics.actualBoundingBoxRight)
             ? (fuelMetrics.actualBoundingBoxRight - fuelMetrics.actualBoundingBoxLeft) / 2
             : fuelMetrics.width / 2;
+        drawEngineDisplayWindow(c, fuelCenter - 39, 232, 78, 22, value === null ? "#8ca8bf" : tone, warning ? pulse : .35);
         text(fuelText, fuelCenter - inkOffset, 249, 17, value === null ? "#8ca8bf" : tone, "left", 700);
         // Automotive fuel-pump indicator below the percentage; dark when normal.
         const active = fuel.status === "warning" || fuel.status === "caution";
@@ -2763,7 +2764,27 @@
         c.restore();
     }
 
-    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio, fuel = { remaining: null, extras: 0, status: 'unknown' }) {
+    // Common recessed readout: dark inner cavity, subtle bevel and glass highlight.
+    function drawEngineDisplayWindow(c, x, y, w, h, tone, glow = .3) {
+        const rounded=(xx,yy,ww,hh,r)=>{c.beginPath();c.roundRect(xx,yy,ww,hh,r);};
+        c.save();
+        c.shadowColor="#000b";c.shadowBlur=3;c.shadowOffsetY=1;
+        rounded(x,y,w,h,4);c.fillStyle="#030b14";c.fill();
+        c.shadowBlur=0;c.shadowOffsetY=0;
+        const bevel=c.createLinearGradient(0,y,0,y+h);
+        bevel.addColorStop(0,"#020911");bevel.addColorStop(.5,"#203746");bevel.addColorStop(1,"#587d8c");
+        c.lineWidth=1;c.strokeStyle=bevel;c.stroke();
+        const glass=c.createLinearGradient(0,y+2,0,y+h-2);
+        glass.addColorStop(0,"#06111d");glass.addColorStop(.32,"#0b2030");glass.addColorStop(1,"#081925");
+        rounded(x+2,y+2,w-4,h-4,2.5);c.fillStyle=glass;c.fill();
+        c.strokeStyle=tone;c.globalAlpha=.14*glow;c.lineWidth=.8;c.stroke();
+        c.globalAlpha=.12;
+        const reflect=c.createLinearGradient(x,y,x+w,y+h);
+        reflect.addColorStop(0,"#a3d9ed45");reflect.addColorStop(.58,"#a3d9ed00");reflect.addColorStop(1,"#a3d9ed00");
+        c.fillStyle=reflect;c.fill();c.restore();
+    }
+
+    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio, fuel = { remaining: null, extras: 0, status: 'unknown' }, trace = []) {
         const p = Math.max(0, Math.min(150, fillRatio));
         const needle = Math.max(0, Math.min(150, needleRatio));
         const engineTone = healthConsoleTone(riverwatch.calc.enginePowerScore, [100, 95, 85, 70]);
@@ -2813,13 +2834,35 @@
         bg.addColorStop(1, "#051322");
         c.fillStyle = bg;
         c.fillRect(0, 0, 400, 370);
+        // Fine subsurface HUD geometry and peripheral falloff, not decorative clutter.
+        c.save();
+        const amb=c.createRadialGradient(145,140,4,145,140,200);
+        amb.addColorStop(0,"#507b9715");amb.addColorStop(0.7,"#2149620a");amb.addColorStop(1,"#02091170");
+        c.fillStyle=amb;c.fillRect(0,0,400,370);
+        c.strokeStyle="#80b5c507";c.lineWidth=.45;
+        for(let x=18;x<385;x+=12){c.beginPath();c.moveTo(x,47);c.lineTo(x,283);c.stroke();}
+        for(let y=47;y<284;y+=12){c.beginPath();c.moveTo(18,y);c.lineTo(385,y);c.stroke();}
+        c.restore();
         txt("Engine Power", 15, 31, 17, white, "left", 700);
         txt(review ? "REVIEW   " + review : "", 326, 30, 11, muted, "center");
         // Shift and scale only the dial; keep the title and the three CAGR columns unchanged.
         c.save();
-        c.translate(-22, 10);
-        c.scale(.86, .86);
-        arc(0, 150, 135, "#27404f", 1);
+        c.translate(-7, 2);
+        c.scale(.79, .79);
+        // Cylindrical dial well: shaded interior, black recess and machined rim.
+        c.save();
+        c.beginPath();c.arc(X,Y,145,0,Math.PI*2);
+        const well=c.createRadialGradient(X-19,Y-44,18,X,Y,147);
+        well.addColorStop(0,"#112d3d");well.addColorStop(.58,"#0b2332cc");well.addColorStop(.81,"#071d2c80");well.addColorStop(1,"#020a1300");
+        c.fillStyle=well;c.fill();c.restore();
+        c.save();c.shadowColor="#000a";c.shadowBlur=10;c.shadowOffsetY=4;
+        arc(0,150,139,"#040b12",11);c.restore();
+        const rim=c.createLinearGradient(X-80,Y-145,X+100,Y+100);
+        rim.addColorStop(0,"#496a7b");rim.addColorStop(.32,"#23404f");rim.addColorStop(.58,"#0b1d2b");rim.addColorStop(1,"#2e4958");
+        arc(0,150,139,rim,7);
+        arc(0,150,143,"#65839555",.8);arc(0,150,135.5,"#030b13",2);
+        arc(5,68,142,"#8dbfcc58",1.15);arc(78,146,137,"#456c7c88",.8);
+        arc(0,150,123,"#010c16",5);arc(0,150,135,"#27404f",1);
         arc(0, 150, 116, "#173443", 9);
         arc(100, 150, 126, "#56ecb483", 2);
         for (let n = 0; n <= 150; n++) {
@@ -2851,7 +2894,9 @@
         }
         c.shadowBlur = 0;
         for (let n = 0; n < 150; n += 1.25) path([pt(n, 111), pt(n, 121)], "#0617249c", 1.25);
-        arc(0, 150, 84, "#254758", 0.8);
+        arc(0,150,86,"#020f1b",2.1);
+        arc(0,150,84,"#47677870",.8);
+        arc(10,67,83.5,"#8bb7c82b",.65);
         path([pt(100, 108), pt(100, 141)], "#8affca", 2);
         path([pt(98.5, 144), pt(101.5, 144), pt(100, 137)], "#8affca", 1, true);
         txt("TARGET", 327, 79, 10.35, "#8affca", "center", 700);
@@ -2871,6 +2916,7 @@
         path([pt(needle - 1.5, 108), pt(needle + 1.5, 108), pt(needle, 138)], engineTone, 1, true);
         c.restore();
         txt("POWER RATIO", X, 165, 11, muted, "center", 600);
+        drawEngineDisplayWindow(c, X - 82, 174, 164, 44, engineTone, .35);
         // Center the number and its smaller unit as a single visual group.
         const ratioText = displayRatio.toFixed(2), unitGap = 5;
         c.font = '700 33px "DejaVu Sans",sans-serif';
@@ -2890,7 +2936,48 @@
             700,
         );
         c.restore();
+        // Recessed fuel mount and narrow, clear glass side reflections.
+        c.save();
+        c.shadowColor="#0009";c.shadowBlur=5;c.shadowOffsetY=2;
+        c.fillStyle="#020c16";c.fillRect(306,61,40,170);
+        c.shadowBlur=0;c.shadowOffsetY=0;
+        const frame=c.createLinearGradient(305,60,347,230);
+        frame.addColorStop(0,"#4a6470");frame.addColorStop(.4,"#1b3544");frame.addColorStop(1,"#07121d");
+        c.strokeStyle=frame;c.lineWidth=1.4;c.strokeRect(307,62,38,168);
+        c.restore();
         drawEngineFuel(c, fuel, phase);
+        c.save();
+        const glass=c.createLinearGradient(310,0,342,0);
+        glass.addColorStop(0,"#a5d9e826");glass.addColorStop(.08,"#a5d9e815");glass.addColorStop(.25,"#a5d9e804");glass.addColorStop(.8,"#a5d9e800");glass.addColorStop(.94,"#82b8c721");glass.addColorStop(1,"#00131f44");
+        c.fillStyle=glass;c.fillRect(311,66,30,160);c.restore();
+        // Visible-time rolling display trace. Null slots are decorative placeholders only.
+        const bx=31, bw=238, by=241, bh=36;
+        txt("POWER TREND", bx, 236, 9, muted, "left", 700);
+        txt("30s", bx+bw, 236, 9, muted, "right", 500);
+        c.save();c.shadowColor="#0009";c.shadowBlur=4;c.shadowOffsetY=2;c.fillStyle="#020b13";c.fillRect(bx-2,by-2,bw+4,bh+4);c.restore();
+        const bed=c.createLinearGradient(0,by,0,by+bh);bed.addColorStop(0,"#040f1a");bed.addColorStop(.4,"#0b202e");bed.addColorStop(1,"#102939");c.fillStyle=bed;c.fillRect(bx,by,bw,bh);
+        c.strokeStyle="#56758480";c.lineWidth=.6;c.strokeRect(bx-1.5,by-1.5,bw+3,bh+3);
+        c.strokeStyle="#203d4d";c.strokeRect(bx,by,bw,bh);
+        const actual=trace.slice(-30).filter(Number.isFinite);
+        const vals=Array(30-actual.length).fill(null).concat(actual);
+        const half=Math.max(6.5,Math.abs(ratio)*.065);
+        const min=Math.max(0,Math.min(ratio-half,...actual)-.5),max=Math.max(min+1,ratio+half,...actual);
+        const yy=v=>by+bh-(Math.max(min,Math.min(max,v))-min)/(max-min)*bh;
+        c.save();c.beginPath();c.rect(bx+1,by+1,bw-2,bh-2);c.clip();
+        for(let i=0;i<vals.length;i++){
+            const dummy=vals[i]===null, gap=1.8,w=(bw-6)/30,x=bx+3+i*w;
+            const y=dummy?by+bh*(.48+.14*Math.sin(i*1.21)+.07*Math.cos(i*.6)):Math.min(by+bh-2,yy(vals[i]));
+            const g=c.createLinearGradient(0,y,0,by+bh);
+            g.addColorStop(0,dummy?"#687986":i===29?"#e2ffff":engineTone);
+            g.addColorStop(1,dummy?"#283947":engineTone+"36");
+            c.fillStyle=g;c.fillRect(x,y,w-gap,by+bh-y-1);
+            c.fillStyle=dummy?"#87939b88":"#c5faffb0";c.fillRect(x,y,w-gap,.7);
+            c.fillStyle="#00131d55";c.fillRect(x+w-gap-.9,y,.9,by+bh-y-1);
+        }
+        if(min<=100&&max>=100){
+            c.setLineDash([3,3]);c.strokeStyle="#83f5bf95";c.beginPath();c.moveTo(bx,yy(100));c.lineTo(bx+bw,yy(100));c.stroke();
+        }
+        c.restore();
         path(
             [
                 [23, 291],
@@ -2972,6 +3059,11 @@
             card.style.removeProperty("padding");
             card.append(gauge);
         }
+        // Retain the last 30 visible-time samples across same-value repaints only.
+        const traceKey = String(ratio) + "|" + String(review);
+        if (gauge.rwPowerTrace?.key !== traceKey) gauge.rwPowerTrace = { key: traceKey, values: [] };
+        const trace = gauge.rwPowerTrace.values;
+        let sampledSecond = 0;
         let fuel, fuelBucket = null;
         function refreshFuelClock() {
             const now = Date.now();
@@ -2983,7 +3075,7 @@
                 `Regular fuel ${fuel.remaining.toFixed(2)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
                 "aria-label",
-                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}`,
+                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend is a 30-second visual instrument simulation, not historical investment data.`,
             );
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
@@ -2992,7 +3084,7 @@
         const paint = (phase, needle, display, strength = 0, trail = needle) => {
             lastFrame = [phase, needle, display, strength, trail];
             refreshFuelClock();
-            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, display, strength, trail, fuel);
+            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, display, strength, trail, fuel, trace);
         };
         gauge.rwRepaint = () => paint(...lastFrame);
         const jitter = createEngineNeedleMotion();
@@ -3008,6 +3100,12 @@
             const needle = ratio * (1 + 0.05 * offset);
             const display = ratio * (1 + 0.02 * offset);
             const trail = ratio * (1 + 0.05 * trailOffset);
+            const second = Math.floor(activeSeconds);
+            if (second > sampledSecond) {
+                sampledSecond = second;
+                trace.push(display);
+                if (trace.length > 30) trace.shift();
+            }
             paint(phase, needle, display, strength, trail);
         }, 0.25);
     }
@@ -6017,7 +6115,7 @@ const rwWords = new Map(Object.entries({
     "ENGINE POWER":"엔진 출력","FUEL":"연료","FUEL SUPPLY":"연료 공급","TRIM BALANCE":"자산 균형","RIVER FIT":"환경 적합성","Target level":"목표 수준","│ Target level":"│ 목표 수준",
     "Captain's Bridge":"선장의 함교","Captain's Note":"선장의 메모","Captain's Order":"선장의 지시","Loading captain note...":"선장 메모 로딩 중...","Loading order rationale...":"지시 사유 로딩 중...",
     "RIVER":"환경","BOAT":"선체","VOYAGE":"항해",
-    "Engine Power":"엔진 출력","POWER RATIO":"출력 비율","REVIEW":"검토","TARGET":"목표","ON TARGET":"목표 일치","ABOVE TARGET":"목표 초과","BELOW TARGET":"목표 미달","Expected CAGR":"기대 CAGR","Required CAGR":"필요 CAGR","CAGR Gap":"CAGR 차이",
+    "Engine Power":"엔진 출력","POWER RATIO":"출력 비율","POWER TREND":"출력 추이","REVIEW":"검토","TARGET":"목표","ON TARGET":"목표 일치","ABOVE TARGET":"목표 초과","BELOW TARGET":"목표 미달","Expected CAGR":"기대 CAGR","Required CAGR":"필요 CAGR","CAGR Gap":"CAGR 차이",
     "Trim Deck":"자산 균형","Asset Groups":"자산군","Holdings":"종목별","All Assets":"전체 보기","ALL ASSETS":"전체 자산","Portfolio Overview":"포트폴리오 현황","Portfolio allocation":"자산 배분","Waiting for portfolio data.":"평가 데이터를 기다리고 있습니다.",
     "GROWTH":"성장","CORE":"핵심","DIVIDEND":"배당","GOLD":"금","CRYPTO":"가상자산","EQUITY":"개별주식","INDIVIDUAL":"개별주식","VALUE":"평가액","P/L":"손익","WT.":"비중","GAP":"차이","MIN":"최소","MAX":"상한","GROUP MIN":"합산 최소","GROUP MAX":"합산 상한","MET":"달성","NOT MET":"미달성","NO INDIVIDUAL TARGET":"개별 목표 없음","Previous asset":"이전 자산","Next asset":"다음 자산","COST":"원금","PROFIT / LOSS":"손익","RETURN":"수익률",
     "Voyage Track":"항적 그래프","VOYAGE TRACK":"항적 그래프","Voyage Log":"항해일지","Market":"평가액","Plan":"계획","Principal":"원금","FX":"환율","Gap":"차이","LATEST":"최신","MARKET":"평가액","PEAK":"최고점","Peak":"최고점","Date":"날짜","KRW M":"백만원","Back to Latest":"최근 기록으로","Pause Scan":"스캔 일시정지","Play Scan":"스캔 재생","Refuel":"정기 급유","Extra Refuel":"추가 급유","ALL":"전체","1M":"1개월","3M":"3개월","6M":"6개월","1Y":"1년","3Y":"3년",
