@@ -177,3 +177,9 @@ html.rw-history-scroll-lock body{position:fixed!important;top:var(--rw-history-s
 .rw-history-dialog .rw-history-toggle button{box-sizing:border-box;width:100%;min-width:0;height:var(--rw-chart-control-height);min-height:var(--rw-chart-control-height);margin:0;padding:3px 1px;font-size:11px;line-height:1.1;border-radius:7px;text-align:center;white-space:nowrap}
 @media(max-height:660px){.rw-history-dialog{--rw-chart-control-height:29px}}
 @media(max-width:360px){.rw-history-dialog .rw-history-periods button,.rw-history-dialog .rw-history-toggle button{font-size:9px}}
+
+/* LINE/CANDLE are the same physical canvas and control layout for a single asset. */
+.rw-history-dialog .rw-chart-view .rw-history-plot[data-geometry="detail"]{width:min(100%,60.97dvh,493.55px);height:auto;max-height:none;min-height:0;aspect-ratio:720/496;object-fit:contain}
+.rw-history-dialog .rw-detail-unified-note{min-height:2.5em}
+@media(max-height:660px){.rw-history-dialog .rw-chart-view .rw-history-plot[data-geometry="detail"]{width:min(100%,52.26dvh,493.55px)}}
+@media(max-height:500px){.rw-history-dialog .rw-chart-view .rw-history-plot[data-geometry="detail"]{width:min(100%,43.55dvh,493.55px)}}

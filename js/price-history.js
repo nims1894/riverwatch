@@ -155,14 +155,19 @@
     for(let i=1;i<b.length;i++){if(b[i].h>b[hi].h)hi=i;if(b[i].l<b[lo].l)lo=i;}
     return {highIndex:hi,lowIndex:lo,high:b[hi].h,low:b[lo].l,highDate:b[hi].highDate,lowDate:b[lo].lowDate};
   }
-  function drawCandles(c,series,x,y,w,h,{compact=false,volume=false}={}){
+  function drawCandles(c,series,x,y,w,h,{compact=false,volume=false,lineMode=false,accent=colors[0]}={}){
     const bars=series.candles,ma=compact?[0]:[0,1,2],cols=["#e6b578","#4ccdc6","#b09ce8"];
     const all=bars.flatMap(b=>[b.h,b.l,...ma.map(j=>b.averages[j]).filter(Number.isFinite)]);
     let lo=Math.min(...all),hi=Math.max(...all),pad=Math.max((hi-lo)*.08,hi*.004,.01);lo-=pad;hi+=pad;
     const step=w/bars.length,bw=Math.max(.65,Math.min(8,step*.65)),point=(v,i)=>[x+(i+.5)*step,y+h-(v-lo)*h/(hi-lo)];
     c.strokeStyle="#38546a";c.lineWidth=.55;
     for(let j=0;j<=3;j++){const yy=y+j*h/3;c.beginPath();c.moveTo(x,yy);c.lineTo(x+w,yy);c.stroke();}
-    for(let i=0;i<bars.length;i++){
+    if(lineMode){
+      const shade=c.createLinearGradient(0,y,0,y+h);shade.addColorStop(0,accent+"44");shade.addColorStop(1,accent+"03");
+      c.beginPath();bars.forEach((b,i)=>i?c.lineTo(...point(b.c,i)):c.moveTo(...point(b.c,i)));
+      c.lineTo(point(bars.at(-1).c,bars.length-1)[0],y+h);c.lineTo(point(bars[0].c,0)[0],y+h);c.closePath();c.fillStyle=shade;c.fill();
+      c.beginPath();bars.forEach((b,i)=>i?c.lineTo(...point(b.c,i)):c.moveTo(...point(b.c,i)));c.strokeStyle=accent;c.lineWidth=2.1;c.lineJoin="round";c.stroke();
+    }else for(let i=0;i<bars.length;i++){
       const b=bars[i],px=point(b.c,i)[0],top=point(Math.max(b.o,b.c),i)[1],bottom=point(Math.min(b.o,b.c),i)[1];
       const col=b.c>=b.o?"#fa7383":"#589ef5";c.strokeStyle=col;c.fillStyle=col;c.lineWidth=Math.max(.6,Math.min(1,step*.3));
       c.beginPath();c.moveTo(px,point(b.h,i)[1]);c.lineTo(px,point(b.l,i)[1]);c.stroke();c.fillRect(px-bw/2,top,bw,Math.max(1,bottom-top));
@@ -420,7 +425,7 @@
       button.append(heading,value,date);extremes.append(button);return {button,value,date,heading};
     };
     const highBox=makeExtreme("high",tr("HIGH CLOSE","최고 종가")),lowBox=makeExtreme("low",tr("LOW CLOSE","최저 종가"));
-    const canvas=document.createElement("canvas");canvas.className="rw-history-plot";canvas.width=720;canvas.height=380;
+    const canvas=document.createElement("canvas");canvas.className="rw-history-plot";canvas.width=720;canvas.height=496;
     const details=document.createElement("div");details.className="rw-history-details";
     const ratingPanel=document.createElement("section");ratingPanel.className="rw-rating-panel";
     const members=getTickers(row);let selectedRatingRow=row;
@@ -434,19 +439,26 @@
     toggle.append(lineMode,candleMode);
     const legend=document.createElement("div");legend.className="rw-history-ma";legend.innerHTML='<span style="color:#e6b578">MA20</span><span style="color:#4ccdc6">MA60</span><span style="color:#b09ce8">MA120</span>';
     modes.append(toggle,legend);
-    let period=detailPrefs.period||(Object.hasOwn(periods,initialPeriod)?initialPeriod:"3M"), series=null, extremesData=null, preference="candle";
+    let period=detailPrefs.period||(Object.hasOwn(periods,initialPeriod)?initialPeriod:"3M"), series=null, extremesData=null, preference="candle", single=false, selectedDate=null;
     try{if(localStorage.getItem("rw-history-chart-mode")==="line")preference="line";}catch{}
-    const setMode=mode=>{preference=mode;try{localStorage.setItem("rw-history-chart-mode",mode);}catch{}redraw();};
+    const setMode=mode=>{preference=mode;try{localStorage.setItem("rw-history-chart-mode",mode);}catch{}redraw(true);};
     lineMode.onclick=()=>setMode("line");candleMode.onclick=()=>setMode("candle");
     const renderPoint=i=>{
       if(!series)return;
-      const isCandle=!!series.candles;
-      canvas.height=isCandle?496:380;
-      const c=canvas.getContext("2d");c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,360,isCandle?248:190);
-      const {point,lo,hi}=isCandle?drawCandles(c,series,8,10,300,170,{volume:true}):drawPlot(c,series,8,10,300,150,true,accent);
+      const hasBars=!!series.candles,isCandle=hasBars&&preference==="candle";
+      selectedDate=series.dates[i];
+      const logicalHeight=single?248:190,plotHeight=single?170:150;
+      if(canvas.height!==logicalHeight*2)canvas.height=logicalHeight*2;
+      canvas.dataset.geometry=single?"detail":"group";
+      const c=canvas.getContext("2d");c.setTransform(2,0,0,2,0,0);c.clearRect(0,0,360,logicalHeight);
+      const {point,lo,hi}=hasBars?drawCandles(c,series,8,10,300,plotHeight,{volume:true,lineMode:!isCandle,accent}):drawPlot(c,series,8,10,300,plotHeight,true,accent);
+      if(single&&!hasBars){
+        c.font="9px system-ui";c.fillStyle="#9ab9cb";c.fillText("VOL —",8,192);
+        c.strokeStyle="#38546a";c.beginPath();c.moveTo(8,228);c.lineTo(308,228);c.stroke();
+      }
       c.font="10px system-ui";c.fillStyle="#9ab9cb";
-      for(let j=0;j<=3;j++)c.fillText(number(hi-(hi-lo)*j/3),314,14+j*(isCandle?170:150)/3,44);
-      const long=["1Y","3Y","5Y","ALL"].includes(period),start=isCandle?series.candles[0].from:series.dates[0];c.fillText(long?start:start.slice(5),8,isCandle?243:180);c.textAlign="right";c.fillText(long?series.dates.at(-1):series.dates.at(-1).slice(5),308,isCandle?243:180);c.textAlign="left";
+      for(let j=0;j<=3;j++)c.fillText(number(hi-(hi-lo)*j/3),314,14+j*plotHeight/3,44);
+      const long=["1Y","3Y","5Y","ALL"].includes(period),start=hasBars?series.candles[0].from:series.dates[0];c.fillText(long?start:start.slice(5),8,single?243:180);c.textAlign="right";c.fillText(long?series.dates.at(-1):series.dates.at(-1).slice(5),308,single?243:180);c.textAlign="left";
       if(extremesData){
         for(const [idx,color,kind] of [[extremesData.highIndex,"#ff8993","high"],[extremesData.lowIndex,"#83b9ff","low"]]){
           const [px,py]=point(isCandle?(kind==="high"?extremesData.high:extremesData.low):series.values[idx],idx);
@@ -454,26 +466,38 @@
           c.beginPath();c.arc(px,py,1.8,0,Math.PI*2);c.fillStyle=color;c.fill();
         }
       }
-      const [x,y]=point(series.values[i],i);c.strokeStyle="#82a9bf";c.setLineDash([3,3]);c.beginPath();c.moveTo(x,10);c.lineTo(x,isCandle?228:160);c.stroke();c.setLineDash([]);c.fillStyle=accent;c.beginPath();c.arc(x,y,3.5,0,Math.PI*2);c.fill();
+      const [x,y]=point(series.values[i],i);c.strokeStyle="#82a9bf";c.setLineDash([3,3]);c.beginPath();c.moveTo(x,10);c.lineTo(x,single?228:160);c.stroke();c.setLineDash([]);c.fillStyle=accent;c.beginPath();c.arc(x,y,3.5,0,Math.PI*2);c.fill();
       details.replaceChildren();
       const line=document.createElement("p");
-      if(isCandle){
+      if(hasBars){
         const b=series.candles[i];line.textContent=(b.from!==b.date?b.from+" — ":"")+b.date+" · VOL "+b.v.toLocaleString("en-US");details.append(line);
         const stats=document.createElement("div");stats.className="rw-history-ohlc";
         for(const [k,v] of [["OPEN",b.o],["HIGH",b.h],["LOW",b.l],["CLOSE",b.c]]){const cell=document.createElement("span"),label=document.createElement("small"),value=document.createElement("strong");label.textContent=k;value.textContent=number(v);cell.append(label,value);stats.append(cell);}
         details.append(stats);
-      }else{line.textContent=series.dates[i]+" · "+number(series.values[i])+(series.group?"":" USD");details.append(line);}
+      }else{
+        line.textContent=series.dates[i]+" · "+number(series.values[i])+(series.group?"":" USD")+(single?" · VOL —":"");details.append(line);
+        if(single){
+          const stats=document.createElement("div");stats.className="rw-history-ohlc";
+          for(const [k,v] of [["OPEN",null],["HIGH",null],["LOW",null],["CLOSE",series.values[i]]]){
+            const cell=document.createElement("span"),label=document.createElement("small"),val=document.createElement("strong");
+            label.textContent=k;val.textContent=Number.isFinite(v)?number(v):"—";cell.append(label,val);stats.append(cell);
+          }
+          details.append(stats);
+        }
+      }
       if(series.group)series.components.forEach((s,j)=>{const span=document.createElement("span");span.style.color=colors[(j+1)%colors.length];span.textContent=s.name+" "+number(s.values[i]);details.append(span);});
     };
-    const redraw=()=>{
+    const redraw=(preserveDate=false)=>{
       if(!dialog?.isConnected)return;
       if(activeView==="rating"){renderRatingPanel(ratingPanel,selectedRatingRow);return;}
       const tickers=getTickers(row),candle=tickers.length===1?buildCandleSeries(tickers[0],period):null;
-      series=preference==="candle"&&candle?candle:buildDetailLine(tickers,period)||candle;
-      const isCandle=!!series?.candles;modes.hidden=tickers.length!==1;legend.hidden=!isCandle;candleMode.disabled=!candle;
+      single=tickers.length===1;
+      series=candle||buildDetailLine(tickers,period);
+      const hasBars=!!series?.candles,isCandle=hasBars&&preference==="candle";modes.hidden=!single;legend.hidden=!hasBars;candleMode.disabled=!candle;
+      note.classList.toggle("rw-detail-unified-note",single);
       lineMode.setAttribute("aria-pressed",String(!isCandle));candleMode.setAttribute("aria-pressed",String(isCandle));
       note.textContent=tickers.length>1?tr("Equal-weight price index · Base 100 · Not portfolio return","동일 비중 가격 지수 · 기준 100 · 실제 투자수익률 아님"):tr("Daily close · USD · No dividends included","일별 종가 · USD · 배당 미포함");
-      if(isCandle){note.textContent=(series.unit==="D"?tr("Daily candle", "일봉"):series.unit==="W"?tr("Weekly candle","주봉"):tr("Monthly candle","월봉"))+" · USD · "+tr("MA based on daily closes","일별 종가 이동평균");if(candleWarning.has(tickers[0])||[...(source.get(tickers[0])||new Map()).keys()].some(d=>d>series.dates.at(-1)))note.textContent+=" · "+tr("Last valid data","마지막 정상 데이터");}
+      if(hasBars){note.textContent=(series.unit==="D"?(isCandle?tr("Daily candle","일봉"):tr("Daily close","일별 종가")):series.unit==="W"?(isCandle?tr("Weekly candle","주봉"):tr("Weekly close","주별 종가")):(isCandle?tr("Monthly candle","월봉"):tr("Monthly close","월별 종가")))+" · USD · "+tr("MA based on daily closes","일별 종가 이동평균");if(candleWarning.has(tickers[0])||[...(source.get(tickers[0])||new Map()).keys()].some(d=>d>series.dates.at(-1)))note.textContent+=" · "+tr("Last valid data","마지막 정상 데이터");}
       const all=buildDetailLine(tickers,"ALL");
       [...tabs.children].forEach(b=>{
         const p=b.textContent;
@@ -493,7 +517,7 @@
         highBox.value.textContent=number(extremesData.high)+(series.group?"":" USD");
         lowBox.value.textContent=number(extremesData.low)+(series.group?"":" USD");
         highBox.date.textContent=extremesData.highDate;lowBox.date.textContent=extremesData.lowDate;
-        range.max=String(series.dates.length-1);range.value=range.max;renderPoint(Number(range.value));
+        range.max=String(series.dates.length-1);const selected=preserveDate?series.dates.indexOf(selectedDate):-1;range.value=selected>=0?String(selected):range.max;renderPoint(Number(range.value));
       }
     };
     Object.keys(periods).forEach(p=>{const b=document.createElement("button");b.type="button";b.textContent=p;b.onclick=()=>{period=p;detailPrefs.period=p;saveDetailPrefs();redraw();};tabs.append(b);});

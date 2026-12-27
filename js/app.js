@@ -2674,7 +2674,7 @@
     }
 
     // Fuel visual scale is independent of Engine Power or any financial assessment.
-    function drawEngineFuel(c, fuel, phase = 0) {
+    function drawEngineFuel(c, fuel, phase = 0, drum = null, now = 0) {
         const left = 310, right = 342, top = 65, bottom = 216;
         const value = fuel.remaining;
         const count = Math.max(0, Math.floor(fuel.extras || 0));
@@ -2739,15 +2739,9 @@
             text(String(tick), right + 8, y + 3.2, 9.5, "#8ca8bf", "left", 500);
         }
         // Center the complete visible number + percent glyphs on the actual tank center.
-        const fuelText = value === null ? "--" : value.toFixed(1) + "%";
         const fuelCenter = (left + right) / 2;
-        // Fixed compact width: normal values keep their native size; wide values fit within the inner margins.
-        const readoutWidth = 68;
-        drawEngineDisplayWindow(c, fuelCenter - readoutWidth/2, 228, readoutWidth, 22, value === null ? "#8ca8bf" : tone, warning ? pulse : .35);
-        c.font = '700 17px "DejaVu Sans",sans-serif';
-        c.textAlign = "center";
-        c.fillStyle = value === null ? "#8ca8bf" : tone;
-        c.fillText(fuelText, fuelCenter, 245, readoutWidth-10);
+        const readout = drum || rwMakeDrumState(value,1,now);
+        rwDrawNumberDrum(c,fuelCenter,231,readout,1,value===null?"#8ca8bf":tone,9.8,17,12,8.5,now);
         // Automotive fuel-pump indicator below the percentage; dark when normal.
         const active = fuel.status === "warning" || fuel.status === "caution";
         c.translate(fuelCenter - 12.5, 259);
@@ -2785,25 +2779,79 @@
         c.fillStyle=reflect;c.fill();c.restore();
     }
 
-    // Optical scan, not a data signal: a soft 2–5% light band behind instruments.
-    // 2.5 seconds bottom-to-top, once per 15 seconds of visible animation time.
+    // Number drums are presentation-only: three fixed integer positions, static decimal and unit.
+    function rwDrumText(value,decimals){
+        if(!Number.isFinite(value))return " ".repeat(2)+"-"+ "."+"-".repeat(decimals);
+        return value.toFixed(decimals).padStart(4+decimals," ");
+    }
+    function rwMakeDrumState(value,decimals,now){
+        const text=rwDrumText(value,decimals);
+        return {from:text,to:text,value,start:now,dir:1};
+    }
+    function rwSetDrumValue(state,value,decimals,now){
+        const next=rwDrumText(value,decimals);
+        if(next===state.to){state.value=value;return false;}
+        const old=state.value;
+        state.from=state.to;state.to=next;state.value=value;
+        state.start=now;state.dir=Number.isFinite(old)&&Number.isFinite(value)&&value<old?-1:1;
+        // Missing values and values with a different number of positions snap, rather than inventing intermediate digits.
+        if(!Number.isFinite(old)||!Number.isFinite(value)||state.from.length!==next.length)state.from=next;
+        return true;
+    }
+    function rwDrawNumberDrum(c,cx,y,state,decimals,tone,cell,h,font,unitSize,now){
+        const pad=3,gap=decimals===2?8:5,unitGap=4;
+        const baseCells=3+decimals,width=baseCells*cell+gap+2*pad;
+        const chars=state.to,from=state.from;
+        // An exceptional fourth integer digit stays readable within the fixed window.
+        const n=chars.length-1,cw=cell*baseCells/Math.max(baseCells,n);
+        const t=Math.max(0,Math.min(1,(now-state.start)/280)),ease=t*t*(3-2*t);
+        c.save();c.font='600 '+unitSize+'px "DejaVu Sans",sans-serif';
+        const uw=c.measureText("%").width,x=cx-(width+unitGap+uw)/2;
+        drawEngineDisplayWindow(c,x,y,width,h,tone,.6);
+        c.beginPath();c.roundRect(x+.6,y+.6,width-1.2,h-1.2,3);
+        c.strokeStyle=tone+"b0";c.lineWidth=.8;c.stroke();
+        let xx=x+pad;
+        for(let i=0;i<chars.length;i++){
+            const ch=chars[i];
+            if(ch==="."){
+                c.fillStyle="#cad6df";c.beginPath();c.arc(xx+gap/2,y+h*.71,Math.max(1,font*.075),0,2*Math.PI);c.fill();xx+=gap;continue;
+            }
+            const g=c.createLinearGradient(0,y+2,0,y+h-2);
+            g.addColorStop(0,"#030a12");g.addColorStop(.21,"#122633");g.addColorStop(.48,"#203744");g.addColorStop(.79,"#10202d");g.addColorStop(1,"#030b13");
+            c.fillStyle=g;c.fillRect(xx+.5,y+2,cw-1,h-4);
+            c.strokeStyle="#344a5699";c.lineWidth=.55;c.beginPath();c.moveTo(xx+cw-.35,y+2);c.lineTo(xx+cw-.35,y+h-2);c.stroke();
+            c.save();c.beginPath();c.rect(xx+.7,y+2,Math.max(1,cw-1.4),h-4);c.clip();
+            c.fillStyle="#cad6df";c.textAlign="center";c.textBaseline="middle";
+            c.font='700 '+font+'px "RW Rajdhani", "Arial Narrow", sans-serif';
+            const draw=(digit,dy)=>c.fillText(digit,xx+cw/2,y+h/2+1+dy,Math.max(1,cw-1.6));
+            const previous=from[i]??ch,travel=h-3;
+            if(previous!==ch&&t<1){draw(previous,-state.dir*ease*travel);draw(ch,state.dir*(1-ease)*travel);}
+            else draw(ch,0);
+            c.restore();xx+=cw;
+        }
+        c.font='600 '+unitSize+'px "DejaVu Sans",sans-serif';c.fillStyle="#a5c0ce";c.textAlign="left";c.textBaseline="middle";
+        c.fillText("%",x+width+unitGap,y+h*.66);c.restore();
+    }
+
+    // Optical scan, not a data signal: a soft 5–12% light band behind instruments.
+    // 2.5 seconds bottom-to-top, once per 6 seconds of visible animation time.
     function rwDrawActiveScan(c,x,y,w,h,seconds,tone="#51e0ff"){
-        const duration=2.5,period=15;
-        const t=((seconds-2.5)%period+period)%period;
+        const duration=2.5,period=6;
+        const t=((seconds-.7)%period+period)%period;
         if(t>=duration)return;
         const spread=Math.max(6,h*.10);
         const center=y+h+spread-(h+2*spread)*(t/duration);
         const g=c.createLinearGradient(0,center-spread,0,center+spread);
         g.addColorStop(0,tone+"00");
-        g.addColorStop(.28,tone+"05");
-        g.addColorStop(.5,tone+"0d");
-        g.addColorStop(.72,tone+"05");
+        g.addColorStop(.28,tone+"0d");
+        g.addColorStop(.5,tone+"1f");
+        g.addColorStop(.72,tone+"0d");
         g.addColorStop(1,tone+"00");
         c.save();c.beginPath();c.rect(x,y,w,h);c.clip();
         c.fillStyle=g;c.fillRect(x,center-spread,w,2*spread);c.restore();
     }
 
-    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio, fuel = { remaining: null, extras: 0, status: 'unknown' }, trace = []) {
+    function drawEngineGauge(cv, ratio, expected, required, review, phase = 0, needleRatio = ratio, fillRatio = ratio, displayRatio = needleRatio, motion = 0, trailRatio = needleRatio, fuel = { remaining: null, extras: 0, status: 'unknown' }, trace = [], drums = null, now = 0) {
         const p = Math.max(0, Math.min(150, fillRatio));
         const needle = Math.max(0, Math.min(150, needleRatio));
         const engineTone = healthConsoleTone(riverwatch.calc.enginePowerScore, [100, 95, 85, 70]);
@@ -2935,18 +2983,7 @@
         path([pt(needle - 1.5, 108), pt(needle + 1.5, 108), pt(needle, 138)], engineTone, 1, true);
         c.restore();
         txt("POWER RATIO", X, 165, 11, muted, "center", 600);
-        const ratioWindowWidth = 146;
-        drawEngineDisplayWindow(c, X - ratioWindowWidth/2, 174, ratioWindowWidth, 44, engineTone, .35);
-        // Center number and unit as a single group; reserve margins even for 100.00% through 150.00%.
-        const ratioText = displayRatio.toFixed(2), unitGap = 5;
-        c.font = '600 16px "DejaVu Sans",sans-serif';
-        const unitWidth = c.measureText("%").width;
-        c.font = '700 33px "DejaVu Sans",sans-serif';
-        const numberWidth = Math.min(ratioWindowWidth - 12 - unitGap - unitWidth, c.measureText(ratioText).width);
-        const ratioLeft = X - (numberWidth + unitGap + unitWidth) / 2;
-        c.fillStyle = white; c.textAlign = "left";
-        c.fillText(ratioText, ratioLeft, 208, numberWidth);
-        txt("%", ratioLeft + numberWidth + unitGap, 208, 16, engineTone, "left", 600);
+        rwDrawNumberDrum(c,X,176,drums?.power||rwMakeDrumState(displayRatio,2,now),2,engineTone,23,40,28,13,now);
         txt(
             ratio >= 100 ? (ratio === 100 ? "ON TARGET" : "ABOVE TARGET") : "BELOW TARGET",
             X,
@@ -2966,7 +3003,7 @@
         frame.addColorStop(0,"#4a6470");frame.addColorStop(.4,"#1b3544");frame.addColorStop(1,"#07121d");
         c.strokeStyle=frame;c.lineWidth=1.4;c.strokeRect(307,62,38,157);
         c.restore();
-        drawEngineFuel(c, fuel, phase);
+        drawEngineFuel(c, fuel, phase, drums?.fuel, now);
         c.save();
         const glass=c.createLinearGradient(310,0,342,0);
         glass.addColorStop(0,"#a5d9e826");glass.addColorStop(.08,"#a5d9e815");glass.addColorStop(.25,"#a5d9e804");glass.addColorStop(.8,"#a5d9e800");glass.addColorStop(.94,"#82b8c721");glass.addColorStop(1,"#00131f44");
@@ -3120,27 +3157,32 @@
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
         refreshFuelClock();
-        let lastFrame = [0, ratio, ratio, 0, ratio];
-        const paint = (phase, needle, display, strength = 0, trail = needle) => {
-            lastFrame = [phase, needle, display, strength, trail];
+        // Preserve previously shown drums across a data refresh. The needle is independent cosmetic motion.
+        const firstNow=performance.now();
+        const drums=gauge.rwDrums ||= {power:rwMakeDrumState(ratio,2,firstNow),fuel:rwMakeDrumState(fuel.remaining,1,firstNow),sampleAt:firstNow};
+        let lastFrame = [0, ratio, 0, ratio];
+        const paint = (phase, needle, strength = 0, trail = needle) => {
+            lastFrame = [phase, needle, strength, trail];
             refreshFuelClock();
-            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, display, strength, trail, fuel, trace);
+            const now=performance.now();
+            if(now-drums.sampleAt>=3000){
+                drums.sampleAt=now;rwSetDrumValue(drums.power,ratio,2,now);
+            }
+            rwSetDrumValue(drums.fuel,fuel.remaining,1,now);
+            drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, drums.power.value, strength, trail, fuel, trace,drums,now);
         };
         gauge.rwRepaint = () => paint(...lastFrame);
         const jitter = createEngineNeedleMotion();
-        // Cosmetic values only: needle + lit arc ±5%, digital ratio ±2% of the same true ratio.
-        // The CAGR, score, status and accessible label use the unmodified financial values.
         gauge.stopSweep = rwAnimateInstrument(gauge, 1600, (progress, phase, activeSeconds) => {
             if (progress < 1) {
                 const fill = ratio * (1 - (1 - progress) ** 3);
-                paint(phase, fill, fill);
+                paint(phase, fill);
                 return;
             }
             const { offset, trailOffset, strength } = jitter(activeSeconds);
             const needle = ratio * (1 + 0.05 * offset);
-            const display = ratio * (1 + 0.02 * offset);
             const trail = ratio * (1 + 0.05 * trailOffset);
-            paint(phase, needle, display, strength, trail);
+            paint(phase, needle, strength, trail);
         }, 0.25);
     }
 
@@ -4327,6 +4369,8 @@
                 bg = "#061524",
                 r = rows[pick],
                 N = rows.length - 1;
+            const totalHeight=416+(fxShown()?50:0);
+            if(canvas.height!==totalHeight*2)canvas.height=totalHeight*2;
             c.setTransform(2, 0, 0, 2, 0, 0);
             function box(x, y, w, h, f) {
                 c.fillStyle = f;
@@ -4361,7 +4405,7 @@
             substrate.addColorStop(0, "#103043");
             substrate.addColorStop(0.66, "#081b2b");
             substrate.addColorStop(1, "#051322");
-            box(0, 0, 380, 416, substrate);
+            box(0, 0, 380, totalHeight, substrate);
             txt("VOYAGE TRACK", 16, 26, 13, mint, "left", 700);
             txt(r[0].replaceAll("-", "."), 364, 26, 11, "#a7bfd2", "right");
             txt("₩ " + num(r[1]), 15, 62, 24, "#f2f8ff", "left", 700);
@@ -4376,8 +4420,8 @@
                     "right",
                     700,
                 );
-            // A hidden FX panel returns its height to the market display; the legend remains available.
-            const showFx=fxShown(), extra=showFx?0:50,cy=175+extra/2;
+            // Main chart geometry fixed at the former expanded size. FX adds its own height below.
+            const showFx=fxShown(), extra=50,cy=175+extra/2,footer=showFx?50:0;
             drawEngineDisplayWindow(c,35,80,314,186+extra,mint,.25);
             rwDrawActiveScan(c,39,83,306,180+extra,time,mint);
             let dates = rows.map((a) => Date.parse(a[0])),
@@ -4548,35 +4592,38 @@
                 max = Math.ceil(Math.max(...fx) / 10) * 10;
             if (max === min) max += 10;
             if (showFx) {
-                drawEngineDisplayWindow(c,35,285,314,47,col[3],.25);
-                rwDrawActiveScan(c,39,288,306,41,time+.6,col[3]);
-                if(visible[0])line([[X(pick),288],[X(pick),329]],mint+"50",.8,[2,3]);
-                txt("FX", 9, 312, 10, col[3]);
+                drawEngineDisplayWindow(c,35,335,314,47,col[3],.25);
+                rwDrawActiveScan(c,39,338,306,41,time+.6,col[3]);
+                if(N)for(let j=0;j<=3;j++){
+                    const x=41+j*302/3;line([[x,338],[x,379]],"#43546c75",.6,[2,3]);
+                }
+                if(visible[0])line([[X(pick),338],[X(pick),379]],mint+"50",.8,[2,3]);
+                txt("FX", 9, 362, 10, col[3]);
                 line(
-                    rows.map((a, j) => [X(j), 325 - (34 * (a[4] - min)) / (max - min)]).filter((p, j) => rows[j][4]),
+                    rows.map((a, j) => [X(j), 375 - (34 * (a[4] - min)) / (max - min)]).filter((p, j) => rows[j][4]),
                     col[3],
                     1.2,
                 );
-                txt(max, 348, 297, 9);
-                txt(min, 348, 327, 9);
+                txt(max, 348, 347, 9);
+                txt(min, 348, 377, 9);
             }
             for (let j = 0; j < 4; j++) {
                 let x = 14 + j * 92;
-                dot(x + 3, 350, 3, visible[j] ? col[j] : "#35404d");
-                txt(labels[j], x + 11, 354, 11, visible[j] ? col[j] : "#70818e");
-                txt(j < 3 ? (r[j + 1] / 1e6).toFixed(2) + "M" : r[4]?.toFixed(2) || "—", x, 374, 12, "#e0eaf3");
+                dot(x + 3, 350+footer, 3, visible[j] ? col[j] : "#35404d");
+                txt(labels[j], x + 11, 354+footer, 11, visible[j] ? col[j] : "#70818e");
+                txt(j < 3 ? (r[j + 1] / 1e6).toFixed(2) + "M" : r[4]?.toFixed(2) || "—", x, 374+footer, 12, "#e0eaf3");
             }
-            box(14, 385, 352, 1, "#203545");
+            box(14, 385+footer, 352, 1, "#203545");
             {
-                dot(18, 401, 3, "#ffc57d");
-                txt("Refuel", 26, 405, 10);
-                dot(87, 401, 3, "#ef9dff");
-                txt("Extra Refuel", 95, 405, 10);
+                dot(18, 401+footer, 3, "#ffc57d");
+                txt("Refuel", 26, 405+footer, 10);
+                dot(87, 401+footer, 3, "#ef9dff");
+                txt("Extra Refuel", 95, 405+footer, 10);
             }
             txt(
                 rows[0][0].replaceAll("-", ".") + " – " + rows[N][0].replaceAll("-", "."),
                 364,
-                405,
+                405+footer,
                 10,
                 "#91aabd",
                 "right",
@@ -4586,10 +4633,10 @@
         const cv = el.querySelector("canvas"),
             motion = el.querySelector("[data-motion]");
         // Keep vertical gestures native. Commit taps only after the finger lifts.
-        const legendAt = (x, y) => y > 336 && y < 383
+        const legendAt = (x, y) => y > 336+(fxShown()?50:0) && y < 383+(fxShown()?50:0)
             ? Math.max(0, Math.min(3, Math.floor((x - 9) / 92))) : -1;
         const inPlot = (x, y) => x >= 35 && x <= 349 &&
-            ((y >= 83 && y <= 263+(fxShown()?0:50)) || (fxShown() && y >= 287 && y <= 329));
+            ((y >= 83 && y <= 313) || (fxShown() && y >= 335 && y <= 379));
 
         function selectDate(x) {
             const first = Date.parse(rows[0][0]);
@@ -5235,6 +5282,7 @@
 #dashboard #logbookPage .gap-negative{color:#ffc57d!important}
 #dashboard #logbookPage .gap-positive{color:#54eabf!important}
 #dashboard #logbookPage #logbookChart .rw-radar button,#dashboard #boatyardPage #trimDeckList .rw-tabs button,#dashboard #logbookPage .rw-log-pager button{position:relative;box-sizing:border-box!important;min-width:0;min-height:40px!important;padding:8px 2px 10px!important;border:1px solid var(--rw-border)!important;border-radius:8px!important;background:var(--rw-panel)!important;color:#aec4d4!important;box-shadow:none!important;font-size:clamp(10px,2.9vw,13px)!important;font-weight:700!important;line-height:1.2!important;cursor:pointer;touch-action:manipulation;transition:background .18s,color .18s,border-color .18s}
+#dashboard #logbookPage #logbookChart .rw-radar button[data-range]{min-height:32px!important;padding:5px 2px 7px!important}
 #dashboard #logbookPage #logbookChart .rw-radar button.on,#dashboard #logbookPage #logbookChart .rw-radar button[aria-pressed="true"],#dashboard #boatyardPage #trimDeckList .rw-tabs button[aria-pressed="true"]{background:#153747!important;border-color:#396779!important;color:var(--rw-accent)!important}
 #dashboard #logbookPage #logbookChart .rw-radar button.on:after,#dashboard #logbookPage #logbookChart .rw-radar button[aria-pressed="true"]:after,#dashboard #boatyardPage #trimDeckList .rw-tabs button[aria-pressed="true"]:after{content:"";position:absolute;bottom:2px;left:25%;width:50%;height:2px;border-radius:1px;background:var(--rw-accent);pointer-events:none}
 #dashboard #logbookPage #logbookChart .rw-radar button:focus-visible,#dashboard #boatyardPage #trimDeckList .rw-tabs button:focus-visible,#dashboard #logbookPage .rw-log-pager button:focus-visible{outline:2px solid var(--rw-accent)!important;outline-offset:2px}
@@ -5868,14 +5916,14 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
     const names=["River","Voyage","Boat"],pi=Math.PI;
     const c=cv.getContext('2d'),white='#f3fbff',grey='#9bb2ca'
     const clusterScale=cv.width/400;
-    c.setTransform(clusterScale,0,0,clusterScale,0,-31*clusterScale)
+    c.setTransform(clusterScale,0,0,clusterScale,0,-17*clusterScale)
     function txt(s,x,y,size,ink=white,bold=600,align='center',max=360){c.font=bold+' '+size+'px "DejaVu Sans",system-ui,sans-serif';c.fillStyle=ink;c.textAlign=align;c.fillText(typeof rwTranslate === "function" ? rwTranslate(s) : s,x,y,max)}
     function path(pts,color,width=1,fill){c.beginPath();for(let [x,y] of pts)c.lineTo(x,y);c.strokeStyle=color;c.lineWidth=width;if(fill){c.fillStyle=fill;c.fill()}c.stroke()}
     function arc(x,y,r,a,b,col,w){c.beginPath();c.arc(x,y,r,a,b);c.strokeStyle=col;c.lineWidth=w;c.stroke()}
     function dot(x,y,r,col){c.beginPath();c.arc(x,y,r,0,2*pi);c.fillStyle=col;c.fill()}
     let bg=c.createRadialGradient(200,115,8,200,116,243);bg.addColorStop(0,'#103043');bg.addColorStop(.6,'#081b2b');bg.addColorStop(1,'#05111e')
     c.fillStyle=bg;c.fillRect(0,0,400,231)
-    rwDrawActiveScan(c,1,32,398,198,phase);
+    rwDrawActiveScan(c,1,18,398,212,phase);
 
     let point=(x,y,r,a)=>[x+r*Math.cos(a),y+r*Math.sin(a)]
     // Synthetic voyage pulse. The left probe draws the current sample; older
@@ -5997,14 +6045,14 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
     #healthMatrixSummary .health-summary-row{display:none!important}
     #healthMatrixSummary .rw-cluster{position:relative;overflow:hidden;border-radius:14px;background:#061322;width:100%;max-width:600px;margin:0 auto}
     #healthMatrixSummary .rw-cluster::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;box-shadow:inset 0 2px 5px #000b,inset 0 -1px 0 #688b9aaa,inset 0 0 0 1px #36505f}
-    #healthMatrixSummary .rw-cluster canvas{display:block;width:100%;height:auto;aspect-ratio:2/1}
-    #healthMatrixSummary .rw-first-mate-label{position:absolute;left:79.3%;top:10.5%;transform:translateY(-50%);box-sizing:border-box;padding:2px 4px;border:1px solid #315365;border-radius:5px;background:rgba(7,23,35,.36);color:#a4d4df;font:650 8px/1.1 system-ui,sans-serif;letter-spacing:.015em;white-space:nowrap;pointer-events:none;z-index:1;text-align:center;color:color-mix(in srgb,#a4d4df,var(--rw-mate-tint,#a4d4df) var(--rw-mate-ack,0%));border-color:color-mix(in srgb,#315365,var(--rw-mate-tint,#315365) var(--rw-mate-ack,0%));text-shadow:0 0 3px var(--rw-mate-glow,transparent);box-shadow:0 0 5px var(--rw-mate-glow,transparent)}
+    #healthMatrixSummary .rw-cluster canvas{display:block;width:100%;height:auto;aspect-ratio:400/214}
+    #healthMatrixSummary .rw-first-mate-label{position:absolute;left:79.3%;top:16.36%;transform:translateY(-50%);box-sizing:border-box;padding:2px 4px;border:1px solid #315365;border-radius:5px;background:rgba(7,23,35,.36);color:#a4d4df;font:650 8px/1.1 system-ui,sans-serif;letter-spacing:.015em;white-space:nowrap;pointer-events:none;z-index:1;text-align:center;color:color-mix(in srgb,#a4d4df,var(--rw-mate-tint,#a4d4df) var(--rw-mate-ack,0%));border-color:color-mix(in srgb,#315365,var(--rw-mate-tint,#315365) var(--rw-mate-ack,0%));text-shadow:0 0 3px var(--rw-mate-glow,transparent);box-shadow:0 0 5px var(--rw-mate-glow,transparent)}
     #healthMatrixSummary .rw-cluster-targets{position:absolute;inset:0;display:grid;grid-template-columns:32% 36% 32%}
     #healthMatrixSummary .rw-cluster-targets button{appearance:none;width:100%;height:100%;background:transparent;border:0;cursor:pointer;touch-action:pan-y;min-width:0;padding:0}
     #healthMatrixSummary .rw-cluster-targets button:focus-visible{outline:2px solid #6ae9ff;outline-offset:-4px;border-radius:12px}
     #healthMatrixDetail .health-card[hidden]{display:none!important}
     #healthMatrixDetail.rw-single-health{grid-template-columns:minmax(0,1fr)!important}
-    </style><canvas width="800" height="400" aria-hidden="true"></canvas>
+    </style><canvas width="800" height="428" aria-hidden="true"></canvas>
     <span class="rw-first-mate-label" data-rw-no-translate aria-hidden="true">FIRST MATE</span>
     <div class="rw-cluster-targets"><button type="button" data-health="river"></button><button type="button" data-health="voyage"></button><button type="button" data-health="boat"></button></div>`;
             root.append(shell);
@@ -6019,11 +6067,12 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const dpr=Math.min(4,Math.max(1,window.devicePixelRatio||1));
             if(width===previousClusterWidth&&dpr===previousClusterDpr)return;
             previousClusterWidth=width;previousClusterDpr=dpr;
-            // Keep the original logical 400×200 layout, render to physical pixels.
-            // Cap allocation for mobile performance and preserve an exact 2:1 ratio.
+            // Preserve the original gauge geometry with a 14px upper margin; render to physical pixels.
+            // Cap allocation for mobile performance; 14 extra logical pixels above the original instruments.
             const pixels=2*Math.ceil(Math.max(800,Math.min(1600,width*dpr))/2);
-            if(canvas.width!==pixels||canvas.height!==pixels/2){
-                canvas.width=pixels;canvas.height=pixels/2;
+            const height=Math.round(pixels*214/400);
+            if(canvas.width!==pixels||canvas.height!==height){
+                canvas.width=pixels;canvas.height=height;
             }
             if(mateLabel){
                 mateLabel.style.fontSize=Math.max(8,Math.min(12,width*.0195)).toFixed(1)+"px";
