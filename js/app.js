@@ -2805,13 +2805,25 @@
         drums.sampleAt=now;
         return rwSetDrumValue(drums.power,ratio+(needle-ratio)*.4,2,now);
     }
+    const RW_DRUM_ROLL_MS=500;
+    // Each column advances across its own cyclic 0–9 strip, in the overall value direction.
+    // A blank leading position enters/leaves in one step; unchanged columns stay fixed.
+    function rwDrumFrame(previous,next,dir,ease){
+        if(previous===next||ease>=1)return {current:next,following:next,fraction:0};
+        if(!/^\d$/.test(previous)||!/^\d$/.test(next))return {current:previous,following:next,fraction:ease};
+        const start=Number(previous),end=Number(next);
+        const steps=((end-start)*dir+10)%10;
+        const progress=steps*ease,whole=Math.floor(progress);
+        const digit=i=>String((start+dir*i+20)%10);
+        return {current:digit(whole),following:digit(whole+1),fraction:progress-whole};
+    }
     function rwDrawNumberDrum(c,cx,y,state,decimals,tone,cell,h,font,unitSize,now){
         const pad=3,gap=decimals===2?8:5,unitGap=4;
         const baseCells=3+decimals,width=baseCells*cell+gap+2*pad;
         const chars=state.to,from=state.from;
         // An exceptional fourth integer digit stays readable within the fixed window.
         const n=chars.length-1,cw=cell*baseCells/Math.max(baseCells,n);
-        const t=Math.max(0,Math.min(1,(now-state.start)/280)),ease=t*t*(3-2*t);
+        const t=Math.max(0,Math.min(1,(now-state.start)/RW_DRUM_ROLL_MS)),ease=t*t*(3-2*t);
         c.save();c.font='600 '+unitSize+'px "DejaVu Sans",sans-serif';
         const uw=c.measureText("%").width,x=cx-(width+unitGap+uw)/2;
         drawEngineDisplayWindow(c,x,y,width,h,tone,.6);
@@ -2838,8 +2850,9 @@
             c.font='700 '+font+'px "RW Rajdhani", "Arial Narrow", sans-serif';
             const draw=(digit,dy)=>c.fillText(digit,xx+cw/2,baseline+dy,Math.max(1,cw-1.6));
             const previous=from[i]??ch,travel=h-3;
-            if(previous!==ch&&t<1){draw(previous,-state.dir*ease*travel);draw(ch,state.dir*(1-ease)*travel);}
-            else draw(ch,0);
+            const frame=rwDrumFrame(previous,ch,state.dir,ease);
+            draw(frame.current,-state.dir*frame.fraction*travel);
+            if(frame.fraction>0)draw(frame.following,state.dir*(1-frame.fraction)*travel);
             c.restore();xx+=cw;
         }
         c.font='600 '+unitSize+'px "DejaVu Sans",sans-serif';c.fillStyle="#a5c0ce";c.textAlign="left";c.textBaseline="alphabetic";
@@ -3196,7 +3209,7 @@
             const needle = ratio * (1 + 0.05 * offset);
             const trail = ratio * (1 + 0.05 * trailOffset);
             paint(phase, needle, strength, trail, true);
-        }, 0.25);
+        }, 0.25, now=>[drums.power,drums.fuel].some(d=>d.from!==d.to&&now-d.start<RW_DRUM_ROLL_MS));
     }
 
     // Scope applies only to the Portfolio Overview and its lower holding cards.
@@ -6131,7 +6144,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
 
 /* Visible-only instrument animations: startup sweep followed by a decorative light pass.
    Financial values stay unchanged once the startup sweep completes. */
-function rwAnimateInstrument(element, duration, paint, threshold=.15) {
+function rwAnimateInstrument(element, duration, paint, threshold=.15, fastFrame=null) {
     let frame=0, observer, stopped=false, elapsed=0, phase=0, last=null;
     const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)");
     // The user explicitly chose live instruments, including on mobile.
@@ -6148,7 +6161,9 @@ function rwAnimateInstrument(element, duration, paint, threshold=.15) {
         if(!isVisible()){last=null;return;}
         if(last===null)last=now;
         const delta=now-last, p=Math.min(1,elapsed/duration);
-        if(delta >= (p<1?33:reduced?.matches?83:50)){
+        // Temporarily raise only the rolling instrument's frame rate so intermediate digits are visible.
+        const interval=fastFrame?.(now)?(reduced?.matches?30:15):p<1?33:reduced?.matches?83:50;
+        if(delta >= interval){
             const step=Math.min(delta,160);elapsed+=step;last=now;
             const progress=Math.min(1,elapsed/duration);
             if(progress===1)phase+=step/1000*(reduced?.matches?.75:1);
