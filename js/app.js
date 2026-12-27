@@ -2798,6 +2798,13 @@
         if(!Number.isFinite(old)||!Number.isFinite(value)||state.from.length!==next.length)state.from=next;
         return true;
     }
+    // Cosmetic power readout samples 40% of the existing needle displacement every 2s.
+    // Ignore the startup needle sweep; never use the sampled value for calculations or history.
+    function rwSamplePowerDrum(drums,ratio,needle,now,ready){
+        if(!ready||now-drums.sampleAt<2000)return false;
+        drums.sampleAt=now;
+        return rwSetDrumValue(drums.power,ratio+(needle-ratio)*.4,2,now);
+    }
     function rwDrawNumberDrum(c,cx,y,state,decimals,tone,cell,h,font,unitSize,now){
         const pad=3,gap=decimals===2?8:5,unitGap=4;
         const baseCells=3+decimals,width=baseCells*cell+gap+2*pad;
@@ -2810,27 +2817,35 @@
         drawEngineDisplayWindow(c,x,y,width,h,tone,.6);
         c.beginPath();c.roundRect(x+.6,y+.6,width-1.2,h-1.2,3);
         c.strokeStyle=tone+"b0";c.lineWidth=.8;c.stroke();
+        // Center the actual ink rather than the font's line box (Rajdhani has asymmetric metrics).
+        c.font='700 '+font+'px "RW Rajdhani", "Arial Narrow", sans-serif';
+        c.textBaseline="alphabetic";
+        const digits=c.measureText("0123456789");
+        const ascent=digits.actualBoundingBoxAscent??font*.7,descent=digits.actualBoundingBoxDescent??0;
+        const baseline=y+h/2+(ascent-descent)/2;
         let xx=x+pad;
         for(let i=0;i<chars.length;i++){
             const ch=chars[i];
             if(ch==="."){
-                c.fillStyle="#cad6df";c.beginPath();c.arc(xx+gap/2,y+h*.71,Math.max(1,font*.075),0,2*Math.PI);c.fill();xx+=gap;continue;
+                c.fillStyle="#cad6df";c.beginPath();c.arc(xx+gap/2,baseline+descent-Math.max(1,font*.075),Math.max(1,font*.075),0,2*Math.PI);c.fill();xx+=gap;continue;
             }
             const g=c.createLinearGradient(0,y+2,0,y+h-2);
             g.addColorStop(0,"#030a12");g.addColorStop(.21,"#122633");g.addColorStop(.48,"#203744");g.addColorStop(.79,"#10202d");g.addColorStop(1,"#030b13");
             c.fillStyle=g;c.fillRect(xx+.5,y+2,cw-1,h-4);
             c.strokeStyle="#344a5699";c.lineWidth=.55;c.beginPath();c.moveTo(xx+cw-.35,y+2);c.lineTo(xx+cw-.35,y+h-2);c.stroke();
             c.save();c.beginPath();c.rect(xx+.7,y+2,Math.max(1,cw-1.4),h-4);c.clip();
-            c.fillStyle="#cad6df";c.textAlign="center";c.textBaseline="middle";
+            c.fillStyle="#cad6df";c.textAlign="center";c.textBaseline="alphabetic";
             c.font='700 '+font+'px "RW Rajdhani", "Arial Narrow", sans-serif';
-            const draw=(digit,dy)=>c.fillText(digit,xx+cw/2,y+h/2+1+dy,Math.max(1,cw-1.6));
+            const draw=(digit,dy)=>c.fillText(digit,xx+cw/2,baseline+dy,Math.max(1,cw-1.6));
             const previous=from[i]??ch,travel=h-3;
             if(previous!==ch&&t<1){draw(previous,-state.dir*ease*travel);draw(ch,state.dir*(1-ease)*travel);}
             else draw(ch,0);
             c.restore();xx+=cw;
         }
-        c.font='600 '+unitSize+'px "DejaVu Sans",sans-serif';c.fillStyle="#a5c0ce";c.textAlign="left";c.textBaseline="middle";
-        c.fillText("%",x+width+unitGap,y+h*.66);c.restore();
+        c.font='600 '+unitSize+'px "DejaVu Sans",sans-serif';c.fillStyle="#a5c0ce";c.textAlign="left";c.textBaseline="alphabetic";
+        const unit=c.measureText("%");
+        const unitBaseline=y+h/2+((unit.actualBoundingBoxAscent??unitSize*.7)-(unit.actualBoundingBoxDescent??0))/2;
+        c.fillText("%",x+width+unitGap,unitBaseline);c.restore();
     }
 
     // Optical scan, not a data signal: a soft 5–12% light band behind instruments.
@@ -3152,22 +3167,20 @@
                 `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
                 "aria-label",
-                `Engine Power ${review}. Power Ratio ${ratio.toFixed(2)}%. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(Number.isFinite).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; gray bars indicate missing history.`,
+                `Engine Power ${review}. Actual Power Ratio ${ratio.toFixed(2)}%. The displayed power drum has cosmetic motion. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(Number.isFinite).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; gray bars indicate missing history.`,
             );
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
         refreshFuelClock();
-        // Preserve previously shown drums across a data refresh. The needle is independent cosmetic motion.
+        // Preserve previously shown drums across a data refresh. Power samples only settled cosmetic needle motion.
         const firstNow=performance.now();
         const drums=gauge.rwDrums ||= {power:rwMakeDrumState(ratio,2,firstNow),fuel:rwMakeDrumState(fuel.remaining,1,firstNow),sampleAt:firstNow};
-        let lastFrame = [0, ratio, 0, ratio];
-        const paint = (phase, needle, strength = 0, trail = needle) => {
-            lastFrame = [phase, needle, strength, trail];
+        let lastFrame = [0, ratio, 0, ratio, false];
+        const paint = (phase, needle, strength = 0, trail = needle, ready = false) => {
+            lastFrame = [phase, needle, strength, trail, ready];
             refreshFuelClock();
             const now=performance.now();
-            if(now-drums.sampleAt>=3000){
-                drums.sampleAt=now;rwSetDrumValue(drums.power,ratio,2,now);
-            }
+            rwSamplePowerDrum(drums,ratio,needle,now,ready);
             rwSetDrumValue(drums.fuel,fuel.remaining,1,now);
             drawEngineGauge(gauge, ratio, expected, required, review, phase, needle, needle, drums.power.value, strength, trail, fuel, trace,drums,now);
         };
@@ -3182,7 +3195,7 @@
             const { offset, trailOffset, strength } = jitter(activeSeconds);
             const needle = ratio * (1 + 0.05 * offset);
             const trail = ratio * (1 + 0.05 * trailOffset);
-            paint(phase, needle, strength, trail);
+            paint(phase, needle, strength, trail, true);
         }, 0.25);
     }
 
