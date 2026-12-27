@@ -4346,13 +4346,10 @@
     @media (max-width: 820px), (pointer: coarse) {
         #logbookPage #openSeaTimeline{max-height:none;overflow:visible;padding-right:0;overflow-wrap:anywhere}
         }
-    #logbookChart .rw-radar output{display:block;container-type:inline-size;font-size:12px;line-height:1.8;margin:8px 0;white-space:nowrap;font-variant-numeric:tabular-nums}
-    #logbookChart .rw-radar output time{display:block;color:#91aabd}
-    #logbookChart .rw-radar .rw-amounts{display:flex;justify-content:space-between;gap:4px;font-size:11px;font-size:clamp(9px,2.65cqw,12px);letter-spacing:clamp(-.06em,1cqw - 3.4px,0px);overflow-x:auto}
-    #logbookChart .rw-radar .rw-amounts b{font-weight:500;margin-right:3px}
+    #logbookChart .rw-radar canvas+div{margin-top:8px}
     </style><section class="rw-radar"><div>${["1M", "3M", "6M", "1Y", "3Y", "ALL"].map((label, j) => '<button type="button" data-range class="' + (j === 1 ? "on" : "") + '">' + label + "</button>").join("")}</div>
-    <canvas width="760" height="832" aria-label="Voyage Track · Market, Plan, Principal, FX"></canvas>
-    <output><time></time><span class="rw-amounts"></span></output><div><button type="button" data-latest>Back to Latest</button><button type="button" data-motion></button></div></section>`;
+    <canvas width="760" height="752" role="img" aria-label="Voyage Track · Market, Plan, Principal, FX"></canvas>
+    <div><button type="button" data-latest>Back to Latest</button><button type="button" data-motion></button></div></section>`;
         const labels = ["Market", "Plan", "Principal", "FX"],
             colors = ["#51e0ff", "#ffc57d", "#a8b5cb", "#b59aff"],
             num = (n) => Math.round(n).toLocaleString("en-US");
@@ -4388,6 +4385,7 @@
             b.setAttribute("aria-pressed",String(j===selectedRange));
         });
         const fxShown=()=>visible[3]&&rows.some(r=>Number.isFinite(r[4])&&r[4]>0);
+        const headerTrim=40;
         function paint(canvas) {
             let c = canvas.getContext("2d"),
                 mint = "#51e0ff",
@@ -4395,7 +4393,7 @@
                 bg = "#061524",
                 r = rows[pick],
                 N = rows.length - 1;
-            const totalHeight=416+(fxShown()?50:0);
+            const totalHeight=416-headerTrim+(fxShown()?50:0);
             if(canvas.height!==totalHeight*2)canvas.height=totalHeight*2;
             c.setTransform(2, 0, 0, 2, 0, 0);
             function box(x, y, w, h, f) {
@@ -4433,19 +4431,20 @@
             substrate.addColorStop(1, "#051322");
             box(0, 0, 380, totalHeight, substrate);
             txt("VOYAGE TRACK", 16, 26, 13, mint, "left", 700);
-            txt(r[0].replaceAll("-", "."), 364, 26, 11, "#a7bfd2", "right");
-            txt("₩ " + num(r[1]), 15, 62, 24, "#f2f8ff", "left", 700);
             let gap = (r[1] / r[2] - 1) * 100;
             if (r[2])
                 txt(
                     "vs Plan   " + (gap > 0 ? "+" : "") + gap.toFixed(2) + "%",
                     364,
-                    60,
+                    26,
                     12,
                     gap < 0 ? "#ffc57d" : mint,
                     "right",
                     700,
                 );
+            // Remove only the unused header height; preserve the exact plot dimensions and axis geometry.
+            c.save();
+            c.translate(0,-headerTrim);
             // Main chart geometry fixed at the former expanded size. FX adds its own height below.
             const showFx=fxShown(), extra=50,cy=175+extra/2,footer=showFx?50:0;
             drawEngineDisplayWindow(c,35,80,314,186+extra,mint,.25);
@@ -4647,22 +4646,23 @@
                 txt("Extra Refuel", 95, 405+footer, 10);
             }
             txt(
-                rows[0][0].replaceAll("-", ".") + " – " + rows[N][0].replaceAll("-", "."),
+                pick===N ? rows[0][0].replaceAll("-", ".") + " – " + rows[N][0].replaceAll("-", ".") : r[0].replaceAll("-", "."),
                 364,
                 405+footer,
                 10,
                 "#91aabd",
                 "right",
             );
+            c.restore();
         }
 
         const cv = el.querySelector("canvas"),
             motion = el.querySelector("[data-motion]");
         // Keep vertical gestures native. Commit taps only after the finger lifts.
-        const legendAt = (x, y) => y > 336+(fxShown()?50:0) && y < 383+(fxShown()?50:0)
+        const legendAt = (x, y) => y+headerTrim > 336+(fxShown()?50:0) && y+headerTrim < 383+(fxShown()?50:0)
             ? Math.max(0, Math.min(3, Math.floor((x - 9) / 92))) : -1;
         const inPlot = (x, y) => x >= 35 && x <= 349 &&
-            ((y >= 83 && y <= 313) || (fxShown() && y >= 335 && y <= 379));
+            ((y+headerTrim >= 83 && y+headerTrim <= 313) || (fxShown() && y+headerTrim >= 335 && y+headerTrim <= 379));
 
         function selectDate(x) {
             const first = Date.parse(rows[0][0]);
@@ -4743,26 +4743,11 @@
         cv.onpointercancel = cv.onlostpointercapture = (e) => {
             if (gesture?.id === e.pointerId) cancelGesture();
         };
-        const dateLine = el.querySelector("output time");
-        const amounts = el.querySelector(".rw-amounts");
-        const fields = ["Market", "Plan", "Principal"].map((label, index) => {
-            const item = document.createElement("span");
-            const name = document.createElement("b");
-            name.textContent = label;
-            name.style.color = index === 0 ? "#51e0ff" : colors[index];
-            const value = document.createTextNode("");
-            item.append(name, value);
-            amounts.append(item);
-            return value;
-        });
         function refresh() {
             paint(cv);
             const row = rows[pick];
-            dateLine.dateTime = row[0];
-            dateLine.textContent = row[0];
-            fields.forEach((field, i) => {
-                field.data = "₩" + num(row[i + 1]);
-            });
+            // Exact values are retained for assistive technology without repeating the visible information.
+            cv.setAttribute("aria-label",`Voyage Track, ${row[0]}. Market ₩${num(row[1])}, Plan ₩${num(row[2])}, Principal ₩${num(row[3])}, FX ${row[4]??"—"}`);
         }
         let buttons = [...el.querySelectorAll("[data-range]")];
         buttons.forEach(
@@ -5299,9 +5284,7 @@
 #dashboard #logbookPage #logbookChart .rw-radar>div{gap:var(--rw-button-gap)!important}
 #dashboard #logbookPage #logbookChart .rw-radar>div:first-child{margin-bottom:var(--rw-title-gap)!important}
 #dashboard #logbookPage #logbookChart .rw-radar>canvas{border:1px solid var(--rw-border);box-sizing:border-box!important;border-radius:var(--rw-panel-radius)!important}
-#dashboard #logbookPage #logbookChart .rw-radar output{margin:var(--rw-title-gap) 0!important;color:var(--rw-ink)!important;white-space:nowrap!important}
-#dashboard #logbookPage #logbookChart .rw-radar output time{color:var(--rw-muted)!important}
-#dashboard #logbookPage #logbookChart .rw-radar .rw-amounts{gap:6px!important;flex-wrap:nowrap!important;overflow-x:auto!important}
+#dashboard #logbookPage #logbookChart .rw-radar>canvas+div{margin-top:var(--rw-title-gap)!important}
 #dashboard #logbookPage #voyageTrackLatest,#dashboard #logbookPage #voyageTrackPeak{max-width:var(--rw-chart-width)!important;box-sizing:border-box!important;margin-left:auto!important;margin-right:auto!important;border:1px solid var(--rw-border)!important;border-radius:var(--rw-panel-radius)!important;background:var(--rw-panel)!important}
 #dashboard #logbookPage #voyageTrackLatest{margin-top:0!important;margin-bottom:var(--rw-title-gap)!important;padding:var(--rw-panel-top) var(--rw-panel-inset) var(--rw-panel-inset)!important}
 #dashboard #logbookPage #voyageTrackPeak{margin-top:var(--rw-title-gap)!important;margin-bottom:0!important;padding:var(--rw-panel-top) var(--rw-panel-inset) var(--rw-panel-inset)!important}
