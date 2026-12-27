@@ -5525,7 +5525,10 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const pos=nodes.map(n=>{
             const xx=n.x*cy+n.z*sy,zz=-n.x*sy+n.z*cy;
             const yy=n.y*cx-zz*sx,z=n.y*sx+zz*cx;
-            return {x:x+xx*r,y:y+yy*r,z};
+            // Gentle perspective: near nodes project slightly larger, far nodes
+            // slightly smaller, with the sphere's 1:1 silhouette unchanged.
+            const perspective=1/(1-z*.12);
+            return {x:x+xx*r*perspective,y:y+yy*r*perspective,z};
         });
         const clock=t%total;
         let ev=events[0]; for(const event of events){if(event.start>clock)break;ev=event;}
@@ -5592,8 +5595,15 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const halo=c.createRadialGradient(x,y,5,x,y,32);
         halo.addColorStop(0,'rgba(30,154,205,.048)');halo.addColorStop(.65,'rgba(28,144,200,.022)');halo.addColorStop(1,'rgba(28,144,200,0)');
         c.fillStyle=halo;c.fillRect(x-32,y-32,64,64);
-        // Keep the volume transparent. A very weak fixed upper-left lighting
-        // direction shades only the rim, nodes and edges, never the background.
+        // A whisper of translucent volume lies BEHIND the mesh, never on top
+        // of it. Localized upper-left light fades to a clear lower hemisphere.
+        const volume=c.createRadialGradient(x-r*.30,y-r*.35,1,x,y,r);
+        volume.addColorStop(0,'rgba(83,181,218,.105)');
+        volume.addColorStop(.43,'rgba(49,129,171,.065)');
+        volume.addColorStop(.76,'rgba(26,82,123,.026)');
+        volume.addColorStop(1,'rgba(41,127,162,.045)');
+        dot(x,y,r,volume,1);
+        // A fixed direction shades the rim and network, with crisp foreground detail.
         const rimLight=c.createLinearGradient(x-r,y-r,x+r,y+r);
         rimLight.addColorStop(0,'rgba(164,238,255,.45)');
         rimLight.addColorStop(.45,'rgba(133,230,251,.36)');
@@ -5617,7 +5627,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
             const pulse=signal&&networkAge>=0&&networkAge<1.4&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(networkAge-(k*.23+.18))<.24);
             const light=lightAt((a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2);
-            const alpha=(.09+.72*Math.pow(depth,1.12))*light;
+            const alpha=(.125+.685*Math.pow(depth,1.12))*light;
             const weight=.49+.37*Math.pow(depth,1.25);
             line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:depth>.52?'#b0f1ff':'#4da6c6',pulse?1.12:weight,pulse?.98:Math.min(1,alpha));
         });
@@ -5627,10 +5637,10 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const wave=signal&&networkAge>=0&&k>=0?Math.max(0,1-Math.abs(networkAge-(k*.23+.08))/.28):0;
             const twinkle=phase>0?Math.pow(Math.max(0,Math.sin(t*(.96+(i%7)*.12)+node.flicker)),18)*.22:0;
             const pulse=Math.max(wave,twinkle);
-            const size=node.size*(.86+.38*depth)+pulse*.62;
+            const size=node.size*(.94+.30*depth)+pulse*.62;
             if(wave>.30){c.shadowColor=sourceColor;c.shadowBlur=2.0+wave*2;}
             const light=lightAt(p.x,p.y,p.z);
-            dot(p.x,p.y,size,wave>.25?sourceColor:depth>.52?'#c0f5ff':'#52abc6',Math.min(1,node.bright*(.33+.75*Math.pow(depth,1.1))*light+pulse*.78));
+            dot(p.x,p.y,size,wave>.25?sourceColor:depth>.52?'#c0f5ff':'#65bbd6',Math.min(1,node.bright*(.43+.65*Math.pow(depth,1.1))*light+pulse*.78));
             c.shadowBlur=0;
         });
         // The HTML label acknowledges arrival, not a real data refresh or command.
