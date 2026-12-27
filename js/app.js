@@ -5555,7 +5555,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const satZ=Math.sin(orbitAngle)*Math.sin(orbitTilt);
         const satX=x+satU*Math.cos(orbitRoll)-satV*Math.sin(orbitRoll);
         const satY=y+satU*Math.sin(orbitRoll)+satV*Math.cos(orbitRoll);
-        const satColor='#baaaff';
+        const satColor='#8de7f5'; // same cyan family as the main hologram
         function line(points,color,width,alpha){
             c.globalAlpha=alpha;c.beginPath();points.forEach((p,i)=>i?c.lineTo(...p):c.moveTo(...p));
             c.strokeStyle=color;c.lineWidth=width;c.stroke();
@@ -5633,8 +5633,18 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             c.globalAlpha=alpha;c.strokeStyle=color;c.lineWidth=width;
             c.beginPath();c.ellipse(ex,ey,rx,ry,angle,0,pi*2);c.stroke();
         }
+        // Restrained projection from the existing First Mate pedestal.
+        // Light remains local to the hologram assembly, not the health gauges.
+        const projectionPulse=.80+.20*Math.sin(t*.85);
+        const beam=c.createLinearGradient(x,y+25,x,y+8);
+        beam.addColorStop(0,'rgba(97,226,247,.12)');
+        beam.addColorStop(.46,'rgba(69,187,226,.055)');
+        beam.addColorStop(1,'rgba(69,187,226,0)');
+        c.globalAlpha=projectionPulse;c.fillStyle=beam;
+        c.beginPath();c.moveTo(x-6,y+25);c.lineTo(x-15,y+8);c.lineTo(x+15,y+8);c.lineTo(x+6,y+25);c.closePath();c.fill();
         ellipse(x,y+25,25,4.4,0,'#65d8f1',.47,.75);
         ellipse(x,y+25,16,2.5,0,'#65d8f1',.34,.6);
+        ellipse(x,y+25,7.2,1.5,0,'#aff4ff',.35*projectionPulse,.55);
         ellipse(x,y,26,11,.52+Math.sin(t*.13)*.26,'#51e0ff',.12,.55);
         // Back half is drawn behind the neural mesh; front half is drawn after it.
         function satelliteOrbit(front){
@@ -5647,12 +5657,32 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const blink=.43+.57*Math.pow(.5+.5*Math.sin(t*2*pi/1.45+.7),2);
             const strength=(front?1:obscured?.43:.72)*(.52+.48*blink);
             const radius=1.65+.35*(satZ+1)/2;
-            c.shadowColor=satColor;c.shadowBlur=front?3.5*blink:1.2*blink;
-            dot(satX,satY,radius,satColor,strength);
+            // Distinguish the satellite by its orbit and pulsing ring, not a new hue.
+            c.globalAlpha=strength*.76;c.strokeStyle=satColor;c.lineWidth=.65;
+            c.beginPath();c.arc(satX,satY,radius+.48,0,2*pi);c.stroke();
+            c.shadowColor=satColor;c.shadowBlur=front?2.6*blink:1.1*blink;
+            dot(satX,satY,.92,satColor,strength);
             c.shadowBlur=0;
-            dot(satX,satY,.62,'#f4edff',strength*.88);
+            dot(satX,satY,.42,'#eaffff',strength*.88);
         }
         satelliteOrbit(false);satelliteNode(false);
+        // A single translucent scanning cross-section is confined to the sphere.
+        // Rear arc sits behind the mesh, and the brighter front arc sits in front.
+        const scanY=y+r*.73*Math.sin(t*2*pi/6.8-.4);
+        const scanRx=Math.sqrt(Math.max(0,r*r-(scanY-y)**2))*.97,scanRy=Math.max(.65,scanRx*.09);
+        function sphereScan(front){
+            c.save();c.beginPath();c.arc(x,y,r,0,2*pi);c.clip();
+            const gradient=c.createLinearGradient(x-scanRx,scanY,x+scanRx,scanY);
+            gradient.addColorStop(0,'rgba(95,224,245,0)');
+            gradient.addColorStop(.22,'rgba(95,224,245,.31)');
+            gradient.addColorStop(.52,'rgba(168,245,255,.36)');
+            gradient.addColorStop(.83,'rgba(95,224,245,.25)');
+            gradient.addColorStop(1,'rgba(95,224,245,0)');
+            c.globalAlpha=(front?.64:.30)*(ack>0?.7:1);c.strokeStyle=gradient;c.lineWidth=front?.68:.48;
+            c.beginPath();c.ellipse(x,scanY,scanRx,scanRy,0,front?0:pi,front?pi:2*pi);c.stroke();
+            c.restore();
+        }
+        sphereScan(false);
         edges.slice().sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z)).forEach(([i,j])=>{
             const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
             const pulse=signal&&networkAge>=0&&networkAge<1.4&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(networkAge-(k*.23+.18))<.24);
@@ -5678,6 +5708,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             dot(p.x,p.y,size,wave>.25?sourceColor:local>.22?computeColor:depth>.52?'#c0f5ff':'#65bbd6',Math.min(1,node.bright*(.43+.65*Math.pow(depth,1.1))*light+pulse*.78));
             c.shadowBlur=0;
         });
+        sphereScan(true);
         satelliteOrbit(true);satelliteNode(true);
         // The HTML label acknowledges arrival, not a real data refresh or command.
         c.restore();
