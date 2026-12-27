@@ -5453,19 +5453,23 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             return seed / 4294967296;
         };
         const nodes = [], edges = [], links = [];
-        for (let i = 0; i < 76; i++) {
-            const z = random() * 2 - 1, a = random() * Math.PI * 2;
-            const radial = i < 49 ? .88 + random() * .12 : .22 + random() * .59;
+        for (let i = 0; i < 128; i++) {
+            // Jittered equal-area strata ensure a round silhouette at every angle,
+            // without the regular triangular/latitude pattern of a globe mesh.
+            const surface=i<92;
+            const z = surface ? Math.max(-.998,Math.min(.998,1-2*(i+.2+random()*.6)/92)) : random()*2-1;
+            const a = surface ? i*2.399963229728653 + (random()-.5)*.92 : random()*Math.PI*2;
+            const radial = surface ? .94 + random()*.06 : .20 + random()*.64;
             const xy = Math.sqrt(1-z*z) * radial;
             nodes.push({x: xy*Math.cos(a), y: xy*Math.sin(a), z:z*radial,
-                size:.55 + Math.pow(random(),2)*1.05, bright:.48+random()*.48});
+                size:.45 + Math.pow(random(),1.9)*1.25, bright:.50+random()*.49, flicker:random()*12});
             links.push([]);
         }
         for (let i=0;i<nodes.length;i++){
             const u=nodes[i];
             const nearest=nodes.map((v,j)=>({j,d:(u.x-v.x)**2+(u.y-v.y)**2+(u.z-v.z)**2}))
                 .filter(v=>v.j!==i).sort((a,b)=>a.d-b.d);
-            const count=2+Math.floor(random()*3);
+            const count=2+Math.floor(random()*2.7);
             for(const {j} of nearest.slice(0,count)){
                 if(links[i].includes(j))continue;
                 edges.push([i,j]);links[i].push(j);links[j].push(i);
@@ -5473,7 +5477,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         }
         let total=0;
         const events=Array.from({length:36},(_,i)=>{
-            const start=total; total+=4.6+random()*3.9;
+            const start=total; total+=3.1+random()*1.8;
             let n=Math.floor(random()*nodes.length),chain=[n];
             for(let k=0;k<4;k++){
                 const next=links[n].filter(j=>!chain.includes(j));
@@ -5487,10 +5491,11 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
 
     function rwDrawFirstMate(c, phase, tones, values) {
         const {nodes,edges,events,total}=rwFirstMateModel;
-        const x=284,y=55,r=20,pi=Math.PI;
-        const reduced=window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-        const t=reduced?0:Math.max(0,phase);
-        const cy=Math.cos(t*2*pi/53),sy=Math.sin(t*2*pi/53);
+        const x=284,y=56,r=23,pi=Math.PI;
+        // The shared instrument clock already slows under reduced-motion and pauses offscreen.
+        // Keep the requested live HUD active rather than independently freezing it.
+        const t=Math.max(0,phase);
+        const cy=Math.cos(t*2*pi/30),sy=Math.sin(t*2*pi/30);
         const cx=Math.cos(.28+Math.sin(t*.06)*.17),sx=Math.sin(.28+Math.sin(t*.06)*.17);
         const pos=nodes.map(n=>{
             const xx=n.x*cy+n.z*sy,zz=-n.x*sy+n.z*cy;
@@ -5500,7 +5505,7 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const clock=t%total;
         let ev=events[0]; for(const event of events){if(event.start>clock)break;ev=event;}
         const age=clock-ev.start;
-        const active=(!reduced&&phase>0)?ev.target:-1;
+        const active=phase>0?ev.target:-1;
         const signal=active>=0&&Number.isFinite(values[active]);
         const routes=[
             [[283,77],[267,67],[253,58],[149,58],[127,67],[88,96],[49,96]],
@@ -5529,52 +5534,65 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         // Fine traces follow the existing rails; only one transient packet at a time.
         routes.forEach((route,i)=>{
             const color=tones[i]||'#67d9f5';
-            line(route,color,.55,.20);
+            line(route,color,1.6,.08);
+            line(route,color,.65,.28);
             for(const p of route.slice(1,-1))dot(...p,.60,color,.27);
-            if(signal&&active===i&&age>1.05&&age<3.5){
-                const q=Math.min(1,(age-1.05)/1.65);
+            if(signal&&active===i&&age>.75&&age<2.95){
+                const q=Math.min(1,(age-.75)/1.35);
                 if(q<1){
-                    const tail=Array.from({length:12},(_,j)=>along(route,Math.max(0,q-j*.014)));
-                    for(let j=0;j<tail.length-1;j++)line([tail[j],tail[j+1]],color,1.1-j*.04,.72*(1-j/12));
-                    const head=along(route,q);c.shadowColor=color;c.shadowBlur=5;
-                    dot(...head,1.5,'#d5fffc',.95);c.shadowBlur=0;
+                    const tail=Array.from({length:16},(_,j)=>along(route,Math.max(0,q-j*.018)));
+                    for(let j=0;j<tail.length-1;j++)line([tail[j],tail[j+1]],color,1.4-j*.045,.88*(1-j/16));
+                    const head=along(route,q);c.shadowColor=color;c.shadowBlur=8;
+                    dot(...head,2.0,'#d5fffc',.99);c.shadowBlur=0;
                 }else{
-                    const end=route.at(-1),fade=Math.max(0,1-(age-2.7)/.8);
-                    dot(...end,2.3,color,.6*fade);
-                    c.globalAlpha=.45*fade;c.strokeStyle=color;c.lineWidth=.8;
+                    const end=route.at(-1),fade=Math.max(0,1-(age-2.1)/.85);
+                    dot(...end,3.0,color,.75*fade);
+                    c.globalAlpha=.62*fade;c.strokeStyle=color;c.lineWidth=.8;
                     c.beginPath();c.arc(...end,2+5*(1-fade),0,pi*2);c.stroke();
                 }
             }
         });
         c.globalAlpha=1;
-        const halo=c.createRadialGradient(x,y,4,x,y,30);
-        halo.addColorStop(0,'rgba(30,154,205,.16)');halo.addColorStop(.65,'rgba(28,144,200,.06)');halo.addColorStop(1,'rgba(28,144,200,0)');
-        c.fillStyle=halo;c.fillRect(x-30,y-30,60,60);
+        const halo=c.createRadialGradient(x,y,5,x,y,32);
+        halo.addColorStop(0,'rgba(30,154,205,.24)');halo.addColorStop(.65,'rgba(28,144,200,.11)');halo.addColorStop(1,'rgba(28,144,200,0)');
+        c.fillStyle=halo;c.fillRect(x-32,y-32,64,64);
+        // Translucent volume + soft rim: the full 1:1 sphere remains perceptible
+        // even when individual rear nodes are occluded by the foreground network.
+        const volume=c.createRadialGradient(x-r*.30,y-r*.33,1,x,y,r);
+        volume.addColorStop(0,'rgba(34,126,167,.27)');
+        volume.addColorStop(.68,'rgba(11,64,99,.19)');
+        volume.addColorStop(.92,'rgba(29,124,163,.17)');
+        volume.addColorStop(1,'rgba(100,222,248,.26)');
+        dot(x,y,r,volume,1);
+        c.globalAlpha=.28;c.strokeStyle='#6cddf3';c.lineWidth=.55;
+        c.beginPath();c.arc(x,y,r,.18*pi,1.92*pi);c.stroke();
         // The projection base and separate, tilted orbital arcs never distort the sphere.
         function ellipse(ex,ey,rx,ry,angle,color,alpha,width){
             c.globalAlpha=alpha;c.strokeStyle=color;c.lineWidth=width;
             c.beginPath();c.ellipse(ex,ey,rx,ry,angle,0,pi*2);c.stroke();
         }
-        ellipse(x,y+22,23,4.1,0,'#65d8f1',.35,.65);
-        ellipse(x,y+22,15,2.5,0,'#65d8f1',.23,.55);
-        ellipse(x,y,25,8,-.42+Math.sin(t*.11)*.18,'#66d9f4',.26,.65);
-        ellipse(x,y,24,10,.52+Math.sin(t*.08)*.2,'#51e0ff',.13,.55);
+        ellipse(x,y+25,25,4.4,0,'#65d8f1',.47,.75);
+        ellipse(x,y+25,16,2.5,0,'#65d8f1',.34,.6);
+        ellipse(x,y,27,9,-.42+Math.sin(t*.17)*.23,'#66d9f4',.24,.65);
+        ellipse(x,y,26,11,.52+Math.sin(t*.13)*.26,'#51e0ff',.14,.55);
         edges.slice().sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z)).forEach(([i,j])=>{
             const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
-            const pulse=!reduced&&phase>0&&age<1.6&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(age-(k*.28+.22))<.32);
-            line([[a.x,a.y],[b.x,b.y]],pulse?'#c8fffd':'#5bdbf5',pulse?.95:.48,pulse?.87:.13+.49*depth);
+            const pulse=phase>0&&age<1.6&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(age-(k*.28+.22))<.32);
+            line([[a.x,a.y],[b.x,b.y]],pulse?'#c8fffd':'#5bdbf5',pulse?1.15:.52,pulse?.98:.13+.58*depth);
         });
         pos.map((p,i)=>({p,i})).sort((a,b)=>a.p.z-b.p.z).forEach(({p,i})=>{
             const node=nodes[i],depth=(p.z+1)/2;
             const k=ev.chain.indexOf(i);
-            const pulse=!reduced&&phase>0&&k>=0?Math.max(0,1-Math.abs(age-(k*.28+.10))/.36):0;
-            const size=node.size*(.78+.34*depth)+pulse*.65;
+            const wave=phase>0&&k>=0?Math.max(0,1-Math.abs(age-(k*.28+.10))/.36):0;
+            const twinkle=phase>0?Math.pow(Math.max(0,Math.sin(t*(.96+(i%7)*.12)+node.flicker)),18)*.38:0;
+            const pulse=Math.max(wave,twinkle);
+            const size=node.size*(.78+.34*depth)+pulse*.85;
             if(pulse>.15||depth>.65&&node.size>1.05){c.shadowColor='#61e8ff';c.shadowBlur=pulse>.15?5+pulse*4:2.5;}
-            dot(p.x,p.y,size,pulse>.4?'#e1ffff':depth>.5?'#76e9ff':'#3b96b9',Math.min(1,node.bright*(.35+.65*depth)+pulse*.7));
+            dot(p.x,p.y,size,pulse>.4?'#e1ffff':depth>.5?'#76e9ff':'#3b96b9',Math.min(1,node.bright*(.49+.51*depth)+pulse*.8));
             c.shadowBlur=0;
         });
-        c.globalAlpha=.65;c.fillStyle='#8fcbd9';c.font='600 7.4px system-ui,sans-serif';c.textAlign='left';
-        c.fillText('FIRST MATE',313,55,76);
+        c.globalAlpha=.78;c.fillStyle='#9ad6e6';c.font='600 7.7px system-ui,sans-serif';c.textAlign='left';
+        c.fillText('FIRST MATE',313,56,76);
         c.restore();
     }
 
