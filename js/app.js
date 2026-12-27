@@ -5592,9 +5592,18 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         const halo=c.createRadialGradient(x,y,5,x,y,32);
         halo.addColorStop(0,'rgba(30,154,205,.048)');halo.addColorStop(.65,'rgba(28,144,200,.022)');halo.addColorStop(1,'rgba(28,144,200,0)');
         c.fillStyle=halo;c.fillRect(x-32,y-32,64,64);
-        // No translucent volume fill: only the clear network and faint rim remain.
-        c.globalAlpha=.35;c.strokeStyle='#85e6fb';c.lineWidth=.67;
+        // Keep the volume transparent. A very weak fixed upper-left lighting
+        // direction shades only the rim, nodes and edges, never the background.
+        const rimLight=c.createLinearGradient(x-r,y-r,x+r,y+r);
+        rimLight.addColorStop(0,'rgba(164,238,255,.45)');
+        rimLight.addColorStop(.45,'rgba(133,230,251,.36)');
+        rimLight.addColorStop(1,'rgba(77,160,196,.28)');
+        c.globalAlpha=1;c.strokeStyle=rimLight;c.lineWidth=.67;
         c.beginPath();c.arc(x,y,r,0,2*pi);c.stroke();
+        c.globalAlpha=.13;c.strokeStyle='#d2f8ff';c.lineWidth=.85;
+        c.beginPath();c.arc(x,y,r,-.91*pi,-.52*pi);c.stroke();
+        // Light is fixed in display space; rotating nodes move through it.
+        const lightAt=(px,py,z)=>1+Math.max(-1,Math.min(1,(-.50*(px-x)/r-.50*(py-y)/r+.30*z)))*.065;
         // The projection base and separate, tilted orbital arcs never distort the sphere.
         function ellipse(ex,ey,rx,ry,angle,color,alpha,width){
             c.globalAlpha=alpha;c.strokeStyle=color;c.lineWidth=width;
@@ -5607,9 +5616,10 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
         edges.slice().sort((a,b)=>(pos[a[0]].z+pos[a[1]].z)-(pos[b[0]].z+pos[b[1]].z)).forEach(([i,j])=>{
             const a=pos[i],b=pos[j],depth=(a.z+b.z+2)/4;
             const pulse=signal&&networkAge>=0&&networkAge<1.4&&ev.chain.some((n,k)=>k<ev.chain.length-1&&((n===i&&ev.chain[k+1]===j)||(n===j&&ev.chain[k+1]===i))&&Math.abs(networkAge-(k*.23+.18))<.24);
-            const alpha=.09+.72*Math.pow(depth,1.12);
+            const light=lightAt((a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2);
+            const alpha=(.09+.72*Math.pow(depth,1.12))*light;
             const weight=.49+.37*Math.pow(depth,1.25);
-            line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:depth>.52?'#b0f1ff':'#4da6c6',pulse?1.12:weight,pulse?.98:alpha);
+            line([[a.x,a.y],[b.x,b.y]],pulse?sourceColor:depth>.52?'#b0f1ff':'#4da6c6',pulse?1.12:weight,pulse?.98:Math.min(1,alpha));
         });
         pos.map((p,i)=>({p,i})).sort((a,b)=>a.p.z-b.p.z).forEach(({p,i})=>{
             const node=nodes[i],depth=(p.z+1)/2;
@@ -5619,7 +5629,8 @@ ${Object.entries(rwHudTrends).map(([key,style])=>"#dashboard #logbookPage :is(#v
             const pulse=Math.max(wave,twinkle);
             const size=node.size*(.86+.38*depth)+pulse*.62;
             if(wave>.30){c.shadowColor=sourceColor;c.shadowBlur=2.0+wave*2;}
-            dot(p.x,p.y,size,wave>.25?sourceColor:depth>.52?'#c0f5ff':'#52abc6',Math.min(1,node.bright*(.33+.75*Math.pow(depth,1.1))+pulse*.78));
+            const light=lightAt(p.x,p.y,p.z);
+            dot(p.x,p.y,size,wave>.25?sourceColor:depth>.52?'#c0f5ff':'#52abc6',Math.min(1,node.bright*(.33+.75*Math.pow(depth,1.1))*light+pulse*.78));
             c.shadowBlur=0;
         });
         // The HTML label acknowledges arrival, not a real data refresh or command.
