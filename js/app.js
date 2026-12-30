@@ -184,6 +184,8 @@
         // Recompute from the same fleet-wide Hub snapshot used by Voyage Health.
         riverwatch.calc.requiredCAGR = calculateRequiredCAGR();
         calculateBoatHealth();
+        // Keep the KST date, historical snapshots and live ratio on the same calculation cycle.
+        riverwatch.calc.engineDailyTrace = getEngineDailyTrace(undefined, new Date(), riverwatch.calc.enginePower);
         calculateVoyageHealth();
         calculateVoyagePhase();
         riverwatch.calc.daysSinceAction = calculateDaysSinceAction();
@@ -3167,7 +3169,7 @@
             card.append(gauge);
         }
         // Use the unmodified calculated ratio for today; never sample the animated display.
-        let trace = getEngineDailyTrace(undefined, new Date(), ratio);
+        const trace = riverwatch.calc.engineDailyTrace;
         let fuel, fuelBucket = null;
         function refreshFuelClock() {
             const now = Date.now();
@@ -3175,7 +3177,6 @@
             if (bucket === fuelBucket) return;
             fuelBucket = bucket;
             fuel = calculateEngineFuelState(new Date(now));
-            trace = getEngineDailyTrace(undefined, new Date(now), ratio);
             const fuelLabel = fuel.remaining === null ? "Fuel data unavailable" :
                 `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
