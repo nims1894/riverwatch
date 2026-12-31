@@ -66,6 +66,7 @@
             return;
         }
 
+        await openPowerHistory();
         runCalculationEngines();
         riverwatchDashboardInitialized = true;
         riverwatchBootReady = true;
@@ -3087,23 +3088,22 @@
         c.strokeStyle="#203d4d";c.strokeRect(bx,by,bw,bh);
         const days=trace.slice(-30);
         const vals=Array(30-days.length).fill(null).concat(days);
-        const actual=vals.filter(Number.isFinite);
-        // The 100% target is always shown; zoom around recorded values, not cosmetic needle motion.
-        const lower=Math.min(100,...actual), upper=Math.max(100,...actual);
-        const min=Math.max(0,lower-6.5),max=Math.max(min+1,upper+6.5);
-        const yy=v=>by+bh-(Math.max(min,Math.min(max,v))-min)/(max-min)*bh;
+        // Fixed scale centered at target, compressing extremes without moving older bars.
+        const yy=v=>by+bh*(.5-.44*Math.atan((v-100)/10)*2/Math.PI);
         c.save();c.beginPath();c.rect(bx+1,by+1,bw-2,bh-2);c.clip();
         for(let i=0;i<vals.length;i++){
-            const dummy=vals[i]===null, gap=1.8,w=(bw-6)/30,x=bx+3+i*w;
-            const y=dummy?by+bh*.54:Math.min(by+bh-2,yy(vals[i]));
+            const point=vals[i];
+            if (!point) continue;
+            const gap=1.8,w=(bw-6)/30,x=bx+3+i*w;
+            const y=yy(point.ratio);
             const g=c.createLinearGradient(0,y,0,by+bh);
-            g.addColorStop(0,dummy?"#687986":i===29?"#e2ffff":engineTone);
-            g.addColorStop(1,dummy?"#283947":engineTone+"36");
+            g.addColorStop(0,i===29?"#e2ffff":point.tone);
+            g.addColorStop(1,point.tone+"36");
             c.fillStyle=g;c.fillRect(x,y,w-gap,by+bh-y-1);
-            c.fillStyle=dummy?"#87939b88":"#c5faffb0";c.fillRect(x,y,w-gap,.7);
+            c.fillStyle=i<29&&!point.confirmed?"#ffffff":"#c5faffb0";c.fillRect(x,y,w-gap,.7);
             c.fillStyle="#00131d55";c.fillRect(x+w-gap-.9,y,.9,by+bh-y-1);
         }
-        if(min<=100&&max>=100){
+        {
             c.setLineDash([3,3]);c.strokeStyle="#83f5bf95";c.beginPath();c.moveTo(bx,yy(100));c.lineTo(bx+bw,yy(100));c.stroke();
         }
         c.restore();
@@ -3163,23 +3163,59 @@
         };
     }
 
-    // Historical entries are frozen VOYAGE_LOG snapshots; today's slot is a live calculation only.
-    // Use KST calendar dates and never write the provisional today value back to the log.
+    // Store only the rolling 30 KST dates, ratios and their original status colors.
+    const powerCacheKey = "rw.power-trend.v1";
+    let powerOwner = null, powerDays = {};
+    window.addEventListener("rw-scope-clear", () => { powerOwner = null; powerDays = {}; });
+
+    async function openPowerHistory() {
+        const uid = window.RWSecure?.historyCacheOwner?.();
+        if (!uid || !globalThis.crypto?.subtle) return;
+        try {
+            const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("rw.power:" + uid));
+            if (uid !== window.RWSecure?.historyCacheOwner?.()) return;
+            powerOwner = Array.from(new Uint8Array(digest), v=>v.toString(16).padStart(2,"0")).join("");
+        } catch { /* Memory-only when device storage identity is unavailable. */ }
+    }
+
     function getEngineDailyTrace(rows = riverwatch.logbook || riverwatch.openSeaLogbook || [], now = new Date(), liveRatio = null) {
-        const parts = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul", year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(now);
-        const val = k => Number(parts.find(p=>p.type===k)?.value);
-        const end = Date.UTC(val("year"),val("month")-1,val("day"));
-        const map=new Map();
-        for (const row of rows) {
-            const key=getLogbookDateKey(row.date);
-            const n=row.enginePowerRatio;
-            if (key && Number.isFinite(n) && n>=0) map.set(key,n);
-        }
-        return Array.from({length:30},(_,i)=>{
-            const key=new Date(end-(29-i)*86400000).toISOString().slice(0,10);
-            if (i===29 && Number.isFinite(liveRatio) && liveRatio>=0) return liveRatio;
-            return map.has(key)?map.get(key):null;
+        const end = Math.floor((now.getTime()+9*3600000)/86400000)*86400000;
+        const valid = n => Number.isFinite(n) && n >= 0;
+        const snapshot = (ratio, confirmed) => ({
+            ratio, confirmed, tone:healthConsoleTone(scoreEnginePower(ratio), [100,95,85,70])
         });
+        let previous = powerDays;
+        if (powerOwner) {
+            try {
+                const saved = JSON.parse(localStorage.getItem(powerCacheKey));
+                if (saved?.owner === powerOwner && saved.days) previous = {...saved.days,...powerDays};
+            } catch { /* Use in-memory history. */ }
+        }
+        const log = new Map();
+        for (const row of rows) {
+            const date = getLogbookDateKey(row.date);
+            if (date && valid(row.enginePowerRatio)) log.set(date,row.enginePowerRatio);
+        }
+        const next = {};
+        const trace = Array.from({length:30},(_,i)=>{
+            const date = new Date(end-(29-i)*86400000).toISOString().slice(0,10);
+            const old = previous[date];
+            let point = valid(old?.ratio) && /^#[0-9a-f]{6}$/i.test(old.tone) && typeof old.confirmed === "boolean"
+                ? {ratio:old.ratio,tone:old.tone,confirmed:old.confirmed} : null;
+            if (i === 29) {
+                if (valid(liveRatio)) point = snapshot(liveRatio,false);
+            } else if (!point?.confirmed && log.has(date)) {
+                point = snapshot(log.get(date),true);
+            }
+            if (point) next[date] = point;
+            return point;
+        });
+        powerDays = next;
+        if (powerOwner) {
+            try { localStorage.setItem(powerCacheKey,JSON.stringify({owner:powerOwner,days:next})); }
+            catch { /* Storage blocked or full. */ }
+        }
+        return trace;
     }
 
     function renderEngineGauge(expected, required, ratio, review) {
@@ -3220,7 +3256,7 @@
                 `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
                 "aria-label",
-                `Engine Power ${review}. Actual Power Ratio ${ratio.toFixed(2)}%. The displayed power drum has cosmetic motion. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(Number.isFinite).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; gray bars indicate missing history.`,
+                `Engine Power ${review}. Actual Power Ratio ${ratio.toFixed(2)}%. The displayed power drum has cosmetic motion. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(p=>p?.confirmed).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; white-tipped historical bars are provisional, gaps indicate missing history.`,
             );
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
