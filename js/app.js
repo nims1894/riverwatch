@@ -194,11 +194,49 @@
         riverwatch.calc.logbook = buildLatestSnapshot();
     }
 
+    // River Health only. Leave the portfolio conversion rate and all original feeds intact.
+    function riverInputs(raw, auto, now = Date.now()) {
+        const config = { ...raw };
+        const market = { usdkrw: auto.usdkrw, fxAsOf: auto.fxAsOf, vix: auto.vix };
+        const dates = {};
+        const maps = {
+            OW37D: { HIKING: "hiking", CUTTING: "cutting", PAUSE: "pause" },
+            OW38D: { INCREASING: "increasing", DECREASING: "decreasing", STABLE: "stable" },
+            OW25A: { STR_INC: "strongIncreasing", INC: "increasing", STABLE: "stable", DEC: "decreasing", STR_DEC: "strongDecreasing" }
+        };
+        for (const id of ["OW18", "OW22A", "OW37D", "OW38D", "OW13", "OW25A", "OW28"]) {
+            const fields = String(config["river" + id] || "").split("|");
+            if (fields.length !== 3) continue;
+            const [v, date, stamp] = fields;
+            if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(stamp)) continue;
+            const age = now - Date.parse(stamp.replace(" ", "T") + "+09:00");
+            if (!Number.isFinite(age) || age < 0 || age > 90 * 60000) continue;
+            const iso = id === "OW38D" ? date + "-01" : date;
+            if (!/^\d{4}-\d\d-\d\d$/.test(iso) || !Number.isFinite(Date.parse(iso)) ||
+                new Date(iso).toISOString().slice(0, 10) !== iso || iso > stamp.slice(0, 10)) continue;
+            if (maps[id]) {
+                if (!Object.prototype.hasOwnProperty.call(maps[id], v)) continue;
+                const prop = { OW37D: "fedRateState", OW38D: "m2Trend", OW25A: "aiCapexTrend" }[id];
+                config[prop] = maps[id][v];
+                if (id === "OW25A") config.aiCapexUpdated = date;
+            } else {
+                const n = Number(v);
+                if (!v.trim() || !Number.isFinite(n) || (id === "OW28" ? n < -100 : n <= 0)) continue;
+                if (id === "OW18") Object.assign(market, { usdkrw: n, fxAsOf: date });
+                if (id === "OW13") market.vix = n;
+                if (id === "OW22A") Object.assign(config, { BrentPrice: n, BrentPriceAsOf: date });
+                if (id === "OW28") Object.assign(config, { nvdaDcRevenueGrowth: n, nvdaDcRevenueUpdated: date });
+            }
+            dates[id] = date;
+        }
+        return { config, market, dates };
+    }
+
     function calculateRiverHealth() {
         const policy = riverwatch.policy || {};
         const weights = policy.riverMetricWeights || {};
         const scoring = policy.riverHealthScoring || {};
-        const config = riverwatch.manualConfig || {};
+        const { config, market } = riverInputs(riverwatch.manualConfig, riverwatch.auto);
         const calibration = riverwatch.riverCalibration || {};
 
         const brentPrice = toFiniteNumber(config.BrentPrice ?? config.brentPrice ?? riverwatch.auto.BrentPrice);
@@ -216,9 +254,9 @@
 
         const metricScores = {
             fedRate: fedScore,
-            vix: scoreCalibrationUpper(calibration.VIX_LEVEL, toFiniteNumber(riverwatch.auto.vix)),
+            vix: scoreCalibrationUpper(calibration.VIX_LEVEL, toFiniteNumber(market.vix)),
             oil: scoreCalibrationUpper(calibration.BRENT_LEVEL, brentPrice),
-            usdkrw: scoreCalibrationUpper(calibration.USD_KRW, toFiniteNumber(riverwatch.auto.usdkrw)),
+            usdkrw: scoreCalibrationUpper(calibration.USD_KRW, toFiniteNumber(market.usdkrw)),
             aiCapex: aiFresh ? scoreFromState(scoring.aiCapexTrend, config.aiCapexTrend) : null,
             nvdaDcRevenue: nvdaFresh ? scoreCalibrationLower(calibration.NVDA_DC_REVENUE_GROWTH, nvdaGrowth) : null,
             m2: scoreFromState(scoring.m2Trend, config.m2Trend)
@@ -789,11 +827,11 @@
     function calculateRiverFavorability(brentPrice) {
         const weights = riverwatch.policy.riverMetricWeights || {};
         const scoring = riverwatch.policy.riverHealthScoring || {};
-        const config = riverwatch.manualConfig || {};
+        const { config, market, dates } = riverInputs(riverwatch.manualConfig, riverwatch.auto);
 
         const entries = {
-            usdkrw: getMatrixByMax(scoring.usdkrw, toFiniteNumber(riverwatch.auto.usdkrw)),
-            vix: getMatrixByMax(scoring.vix, toFiniteNumber(riverwatch.auto.vix)),
+            usdkrw: getMatrixByMax(scoring.usdkrw, toFiniteNumber(market.usdkrw)),
+            vix: getMatrixByMax(scoring.vix, toFiniteNumber(market.vix)),
             oil: getMatrixByMax(scoring.oilPressure, brentPrice),
             fedRate: getStateMatrix(scoring.fedRateState, config.fedRateState),
             aiCapex: getStateMatrix(scoring.aiCapexTrend, config.aiCapexTrend),
@@ -2032,19 +2070,20 @@
         list.innerHTML = "";
 
         const scores = riverwatch.calc.riverMetricScores || {};
-        const config = riverwatch.manualConfig || {};
-        const fxAsOf = formatDisplayDate(riverwatch.auto.fxAsOf);
+        const { config, market, dates } = riverInputs(riverwatch.manualConfig, riverwatch.auto);
+        const fxAsOf = formatDisplayDate(market.fxAsOf);
         const brentAsOf = formatDisplayDate(config.BrentPriceAsOf ?? config.brentPriceAsOf);
         const freshness = riverwatch.calc.riverMetricFreshness || {};
         const aiDate = formatDisplayDate(config.aiCapexUpdated);
         const nvdaDate = formatDisplayDate(config.nvdaDcRevenueUpdated);
 
+        const dated = (label, id) => dates[id] ? label + ' <small class="label-meta">(' + dates[id].replaceAll("-", ".") + ")</small>" : label;
         const metrics = [
-            { label: `USD/KRW${fxAsOf ? ` <small class="label-meta">(${fxAsOf})</small>` : ""}`, value: formatFixedNumber(riverwatch.auto.usdkrw, 2), score: scores.usdkrw },
+            { label: `USD/KRW${fxAsOf ? ` <small class="label-meta">(${fxAsOf})</small>` : ""}`, value: formatFixedNumber(market.usdkrw, 2), score: scores.usdkrw },
             { label: `BRENT${brentAsOf ? ` <small class="label-meta">(${brentAsOf})</small>` : ""}`, value: formatBrentPrice(riverwatch.calc.brentPrice), score: scores.oil },
-            { label: "FED", value: String(config.fedRateState || "-").toUpperCase(), score: scores.fedRate },
-            { label: "M2", value: formatTrendState(config.m2Trend), score: scores.m2 },
-            { label: "VIX", value: formatInteger(riverwatch.auto.vix), score: scores.vix },
+            { label: dated("FED", "OW37D"), value: String(config.fedRateState || "-").toUpperCase(), score: scores.fedRate },
+            { label: dated("M2", "OW38D"), value: formatTrendState(config.m2Trend), score: scores.m2 },
+            { label: dated("VIX", "OW13"), value: dates.OW13 ? formatFixedNumber(market.vix, 2) : formatInteger(market.vix), score: scores.vix },
             {
                 label: freshness.aiCapex === false ? "AI CAPEX <small class=\"label-meta stale-meta\">(STALE)</small>" : `AI CAPEX${aiDate ? ` <small class="label-meta">(${aiDate})</small>` : ""}`,
                 value: formatTrendState(config.aiCapexTrend),
