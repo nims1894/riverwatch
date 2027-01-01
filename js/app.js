@@ -3209,7 +3209,7 @@
             }
             if (point) next[date] = point;
             // Display only. Never persist gray placeholders as daily observations.
-            return point ?? (date <= "2026-12-24" ? {placeholder:true} : null);
+            return point ?? (date <= "2026-12-26" ? {placeholder:true} : null);
         });
         powerDays = next;
         if (powerOwner) {
@@ -3257,7 +3257,7 @@
                 `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
                 "aria-label",
-                `Engine Power ${review}. Actual Power Ratio ${ratio.toFixed(2)}%. The displayed power drum has cosmetic motion. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(p=>p?.confirmed).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; white-tipped historical bars are provisional, gray bars mark missing history through December 24, 2026, later gaps indicate missing history.`,
+                `Engine Power ${review}. Actual Power Ratio ${ratio.toFixed(2)}%. The displayed power drum has cosmetic motion. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(p=>p?.confirmed).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; white-tipped historical bars are provisional, gray bars mark missing history through December 26, 2026, later gaps indicate missing history.`,
             );
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
