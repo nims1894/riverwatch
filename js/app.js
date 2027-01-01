@@ -3095,12 +3095,12 @@
             const point=vals[i];
             if (!point) continue;
             const gap=1.8,w=(bw-6)/30,x=bx+3+i*w;
-            const y=yy(point.ratio);
+            const y=point.placeholder ? by+bh*.54 : yy(point.ratio);
             const g=c.createLinearGradient(0,y,0,by+bh);
-            g.addColorStop(0,i===29?"#e2ffff":point.tone);
-            g.addColorStop(1,point.tone+"36");
+            g.addColorStop(0,point.placeholder?"#687986":i===29?"#e2ffff":point.tone);
+            g.addColorStop(1,point.placeholder?"#283947":point.tone+"36");
             c.fillStyle=g;c.fillRect(x,y,w-gap,by+bh-y-1);
-            c.fillStyle=i<29&&!point.confirmed?"#ffffff":"#c5faffb0";c.fillRect(x,y,w-gap,.7);
+            c.fillStyle=point.placeholder?"#87939b88":i<29&&!point.confirmed?"#ffffff":"#c5faffb0";c.fillRect(x,y,w-gap,.7);
             c.fillStyle="#00131d55";c.fillRect(x+w-gap-.9,y,.9,by+bh-y-1);
         }
         {
@@ -3208,7 +3208,8 @@
                 point = snapshot(log.get(date),true);
             }
             if (point) next[date] = point;
-            return point;
+            // Display only. Never persist gray placeholders as daily observations.
+            return point ?? (date <= "2026-12-24" ? {placeholder:true} : null);
         });
         powerDays = next;
         if (powerOwner) {
@@ -3256,7 +3257,7 @@
                 `Regular fuel ${fuel.remaining.toFixed(1)}%, ${fuel.status}; extra refuels ${fuel.extras}`;
             gauge.setAttribute(
                 "aria-label",
-                `Engine Power ${review}. Actual Power Ratio ${ratio.toFixed(2)}%. The displayed power drum has cosmetic motion. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(p=>p?.confirmed).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; white-tipped historical bars are provisional, gaps indicate missing history.`,
+                `Engine Power ${review}. Actual Power Ratio ${ratio.toFixed(2)}%. The displayed power drum has cosmetic motion. Expected CAGR ${expected.toFixed(3)}%. Required CAGR ${required.toFixed(3)}%. CAGR Gap ${(expected - required).toFixed(3)}%p. ${fuelLabel}. Power trend: ${trace.slice(0,-1).filter(p=>p?.confirmed).length} of 29 prior daily snapshots, today current calculated ratio ${ratio.toFixed(2)}%; white-tipped historical bars are provisional, gray bars mark missing history through December 24, 2026, later gaps indicate missing history.`,
             );
         }
         // Local clock only; reuse the visible instrument's existing frame loop without network polling.
